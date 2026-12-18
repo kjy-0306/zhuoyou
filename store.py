@@ -1,0 +1,454 @@
+"""Reservation, bank reconciliation and admission business rules."""
+
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import secrets
+import sqlite3
+import re
+
+TAIPEI = timezone(timedelta(hours=8))
+TABLES = {1: 4, 2: 4, 3: 4, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2}
+SHOP_CAPACITY = 22
+MAX_PROOF = 5 * 1024 * 1024
+DEFAULTS = {
+    "mode": "test",
+    "rate": "50",
+    "max_hours": "12",
+    "hold_minutes": "30",
+    "bank_name": "",
+    "bank_code": "",
+    "bank_account": "",
+    "bank_holder": "",
+    "address": "新竹市，店址籌備中",
+    "directions": "店址確認後將提供交通方式與入店教學。",
+    "contact": "客服聯絡方式將於開店前公告。",
+    "food": "外食規範待確認。請保持桌面整潔。",
+    "rental": "現場遊戲及租借辦法待公告。",
+    "membership": "會員方案規劃中。",
+    "cancellation": "未送出匯款資料前可取消。送出後或已付款，請與客服聯絡，由店方核對後處理取消或退款。",
+}
+ACTIVE = "(state IN ('review','paid') OR (state='held' AND expires>?))"
+
+
+def taipei_time(timestamp, fmt="%Y/%m/%d %H:%M"):
+    return datetime.fromtimestamp(timestamp, TAIPEI).strftime(fmt)
+
+
+def parse_time(value):
+    try:
+        return int(datetime.strptime(value, "%Y-%m-%dT%H:%M").replace(tzinfo=TAIPEI).timestamp())
+    except (ValueError, TypeError):
+        raise ValueError("請輸入有效的台灣日期與時間")
+
+
+@contextmanager
+def transaction(database):
+    with closing(sqlite3.connect(database, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+
+def setup(database):
+    with transaction(database) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS bookings (
+            id TEXT PRIMARY KEY, desk INTEGER, starts INTEGER, ends INTEGER,
+            amount INTEGER, expires INTEGER, state TEXT, pin TEXT)""")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(bookings)")}
+        additions = {
+            "guests": "INTEGER NOT NULL DEFAULT 4",
+            "rate_per_person": "INTEGER",
+            "order_no": "TEXT",
+            "customer_name": "TEXT NOT NULL DEFAULT ''",
+            "phone": "TEXT NOT NULL DEFAULT ''",
+            "contact": "TEXT NOT NULL DEFAULT ''",
+            "notes": "TEXT NOT NULL DEFAULT ''",
+            "created": "INTEGER NOT NULL DEFAULT 0",
+            "mode": "TEXT NOT NULL DEFAULT 'legacy'",
+            "bank_name": "TEXT NOT NULL DEFAULT ''",
+            "bank_code": "TEXT NOT NULL DEFAULT ''",
+            "bank_account": "TEXT NOT NULL DEFAULT ''",
+            "bank_holder": "TEXT NOT NULL DEFAULT ''",
+            "rules_snapshot": "TEXT NOT NULL DEFAULT ''",
+            "reported_guests": "INTEGER",
+            "observed_guests": "INTEGER",
+            "observed_at": "INTEGER",
+            "attendance_note": "TEXT NOT NULL DEFAULT ''",
+            "checked_out": "INTEGER",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE bookings ADD COLUMN {name} {definition}")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS order_no_unique ON bookings(order_no)")
+        db.execute("""CREATE TABLE IF NOT EXISTS admission (
+            booking_id TEXT NOT NULL, pin TEXT UNIQUE NOT NULL, used INTEGER DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS payments (
+            id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+            kind TEXT NOT NULL, guests INTEGER NOT NULL, amount INTEGER NOT NULL,
+            created INTEGER NOT NULL, expires INTEGER NOT NULL, status TEXT NOT NULL,
+            reported_amount INTEGER, last_five TEXT, transferred_at INTEGER,
+            reported_at INTEGER, proof BLOB, proof_type TEXT, bank_ref TEXT,
+            verified_amount INTEGER, verified_at INTEGER, review_note TEXT)""")
+        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS unique_bank_ref
+            ON payments(bank_ref) WHERE bank_ref IS NOT NULL""")
+        db.execute("""CREATE TABLE IF NOT EXISTS daily_codes (
+            day TEXT NOT NULL, mode TEXT NOT NULL, code TEXT NOT NULL,
+            PRIMARY KEY(day, mode))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS audit (
+            id INTEGER PRIMARY KEY, booking_id TEXT, event TEXT NOT NULL,
+            at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '')""")
+        db.execute("""CREATE TABLE IF NOT EXISTS admin (
+            id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT, password_hash TEXT)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS admin_sessions (
+            token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires INTEGER NOT NULL)""")
+
+
+def settings(db):
+    return DEFAULTS | dict(db.execute("SELECT key,value FROM settings").fetchall())
+
+
+def number(value, minimum, maximum, message):
+    try:
+        value = int(value)
+    except (ValueError, TypeError):
+        raise ValueError(message)
+    if not minimum <= value <= maximum:
+        raise ValueError(message)
+    return value
+
+
+def save_settings(db, values):
+    new = {key: str(values.get(key, default)).strip() for key, default in DEFAULTS.items()}
+    number(new["rate"], 1, 10000, "費率須為 1 至 10,000 元")
+    number(new["max_hours"], 1, 24, "預約時數上限須為 1 至 24 小時")
+    number(new["hold_minutes"], 5, 120, "匯款保留時間須為 5 至 120 分鐘")
+    if new["mode"] not in ("test", "live"):
+        raise ValueError("請選擇有效的營運模式")
+    if new["mode"] == "live":
+        if not new["bank_name"] or not new["bank_holder"] or not re.fullmatch(r"\d{3}", new["bank_code"]) or not re.fullmatch(r"\d{8,20}", new["bank_account"]):
+            raise ValueError("啟用正式匯款前，請完整填寫銀行名稱、三位代碼、戶名與帳號")
+    if any(len(value) > 2000 for value in new.values()):
+        raise ValueError("設定內容過長")
+    db.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)", new.items())
+
+
+def event(db, identifier, action, now, note=""):
+    db.execute("INSERT INTO audit(booking_id,event,at,note) VALUES (?,?,?,?)",
+               (identifier, action, now, note))
+
+
+def availability(db, cfg, start, hours, guests, now):
+    hours = number(hours, 1, int(cfg["max_hours"]), "請選擇有效預約時數")
+    guests = number(guests, 1, max(TABLES.values()), "每桌最多四位")
+    if start <= now or start > now + 90 * 86400:
+        raise ValueError("請選擇未來 90 天內的預約時間")
+    end = start + 3600 * hours
+    active = db.execute(f"""SELECT desk,starts,ends,guests FROM bookings
+        WHERE mode=? AND starts<? AND ends>? AND {ACTIVE}""",
+        (cfg["mode"], end, start, now)).fetchall()
+    changes = [(start, guests)]
+    for booking in active:
+        changes.extend([(max(start, booking["starts"]), booking["guests"]),
+                        (min(end, booking["ends"]), -booking["guests"])])
+    concurrent = peak = 0
+    for _, delta in sorted(changes):
+        concurrent += delta
+        peak = max(peak, concurrent)
+    occupied = {booking["desk"] for booking in active}
+    return [{"desk": desk, "capacity": cap, "available": desk not in occupied and guests <= cap and peak <= SHOP_CAPACITY,
+             "reason": "人數超過桌位" if guests > cap else "已預約" if desk in occupied else "名額不足" if peak > SHOP_CAPACITY else "可預約"}
+            for desk, cap in TABLES.items()]
+
+
+def get_booking(db, identifier):
+    booking = db.execute("SELECT * FROM bookings WHERE id=?", (identifier,)).fetchone()
+    if not booking:
+        raise ValueError("查無此預約")
+    return booking
+
+
+def new_payment(db, booking_id, kind, guests, amount, now, expires):
+    identifier = secrets.token_hex(12)
+    db.execute("""INSERT INTO payments(id,booking_id,kind,guests,amount,created,expires,status)
+        VALUES (?,?,?,?,?,?,?,'awaiting')""", (identifier, booking_id, kind, guests, amount, now, expires))
+    return identifier
+
+
+def reserve(db, values, now):
+    cfg = settings(db)
+    start = parse_time(values.get("start", ""))
+    hours = number(values.get("hours"), 1, int(cfg["max_hours"]), "請選擇有效預約時數")
+    guests = number(values.get("guests"), 1, max(TABLES.values()), "請選擇有效人數")
+    desk = number(values.get("desk"), 1, len(TABLES), "請選擇桌位")
+    name = values.get("name", "").strip()
+    phone = re.sub(r"[\s-]", "", values.get("phone", ""))
+    contact = values.get("contact", "").strip()
+    notes = values.get("notes", "").strip()
+    if not 1 <= len(name) <= 40 or not re.fullmatch(r"09\d{8}", phone):
+        raise ValueError("請填寫聯絡人姓名及有效的台灣手機號碼")
+    if len(contact) > 80 or len(notes) > 500 or values.get("agree") != "yes":
+        raise ValueError("請確認店內規則及預約資料")
+    table = next(item for item in availability(db, cfg, start, hours, guests, now) if item["desk"] == desk)
+    if not table["available"]:
+        raise ValueError("此桌位目前無法預約，請重新選擇")
+    qty = int(cfg["rate"])
+    amount = qty * guests * hours
+    if str(amount) != values.get("quote"):
+        raise ValueError("費率或人數已變更，請重新試算確認金額")
+    identifier, order_no = secrets.token_urlsafe(24), secrets.token_hex(6).upper()
+    expires = min(now + int(cfg["hold_minutes"]) * 60, start)
+    db.execute("""INSERT INTO bookings
+        (id,desk,starts,ends,amount,expires,state,guests,rate_per_person,order_no,
+         customer_name,phone,contact,notes,created,mode,bank_name,bank_code,bank_account,
+         bank_holder,rules_snapshot)
+        VALUES (?,?,?,?,?,?,'held',?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (identifier, desk, start, start + hours * 3600, amount, expires, guests, qty,
+         order_no, name, phone, contact, notes, now, cfg["mode"],
+         cfg["bank_name"], cfg["bank_code"], cfg["bank_account"], cfg["bank_holder"], cfg["cancellation"]))
+    new_payment(db, identifier, "initial", guests, amount, now, expires)
+    event(db, identifier, "建立預約", now)
+    return identifier
+
+
+def payments(db, identifier):
+    return db.execute("""SELECT id,booking_id,kind,guests,amount,created,expires,status,
+        reported_amount,last_five,transferred_at,reported_at,proof_type,bank_ref,
+        verified_amount,verified_at,review_note FROM payments WHERE booking_id=? ORDER BY created,id""",
+        (identifier,)).fetchall()
+
+
+def get_payment(db, identifier, payment_id):
+    payment = db.execute("SELECT * FROM payments WHERE id=? AND booking_id=?",
+                         (payment_id, identifier)).fetchone()
+    if not payment:
+        raise ValueError("查無此付款單")
+    return payment
+
+
+def image_type(proof):
+    if not proof or len(proof) > MAX_PROOF:
+        raise ValueError("請上傳 5 MB 以下的轉帳截圖")
+    if proof.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if proof.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if proof[:4] == b"RIFF" and proof[8:12] == b"WEBP":
+        return "image/webp"
+    raise ValueError("請上傳 PNG、JPG 或 WebP 圖片")
+
+
+def report_transfer(db, identifier, payment_id, values, proof, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if booking["state"] in ("cancelled",) or booking["mode"] == "legacy" or payment["status"] not in ("awaiting", "rejected") or payment["expires"] <= now or booking["ends"] <= now:
+        raise ValueError("此付款單已失效或正在核對，請查看訂單狀態")
+    last_five = values.get("last_five", "").strip()
+    if not re.fullmatch(r"\d{5}", last_five):
+        raise ValueError("請填寫轉出帳號末五碼")
+    actual = number(values.get("reported_amount"), 1, 10000000, "請填寫實際轉帳金額")
+    transferred_at = parse_time(values.get("transferred_at", ""))
+    if transferred_at < payment["created"] - 300 or transferred_at > now + 300:
+        raise ValueError("轉帳時間應在付款單建立後、目前時間之前")
+    proof_type = image_type(proof)
+    db.execute("""UPDATE payments SET status='review',reported_amount=?,last_five=?,transferred_at=?,
+        reported_at=?,proof=?,proof_type=?,review_note=NULL WHERE id=?""",
+        (actual, last_five, transferred_at, now, proof, proof_type, payment_id))
+    if payment["kind"] == "initial":
+        db.execute("UPDATE bookings SET state='review' WHERE id=?", (identifier,))
+    event(db, identifier, "顧客回報轉帳", now, f"{payment_id} · NT$ {actual} · 末五碼 {last_five}")
+
+
+def issue_tickets(db, booking_id, guests):
+    for _ in range(guests):
+        while True:
+            pin = secrets.token_hex(5).upper()
+            if db.execute("INSERT OR IGNORE INTO admission(booking_id,pin) VALUES (?,?)", (booking_id, pin)).rowcount:
+                break
+
+
+def approve(db, identifier, payment_id, values, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if payment["status"] != "review" or booking["state"] == "cancelled" or booking["ends"] <= now:
+        raise ValueError("此付款單目前無法確認")
+    actual = number(values.get("verified_amount"), 1, 10000000, "請輸入帳戶實際入帳金額")
+    reference = values.get("bank_ref", "").strip().upper()
+    if actual != payment["amount"]:
+        raise ValueError("入帳金額必須等於應收金額，請勿發放門禁")
+    if not 4 <= len(reference) <= 100 or values.get("checked") != "yes":
+        raise ValueError("請核對帳戶入帳紀錄、輸入唯一交易識別碼並勾選確認")
+    unique_ref = booking["mode"] + ":" + reference
+    if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
+        raise ValueError("此筆入帳識別碼已被其他付款單使用")
+    if payment["kind"] == "initial" and booking["state"] != "review":
+        raise ValueError("預約狀態不符合付款核對")
+    if payment["kind"] == "extra":
+        if booking["state"] != "paid" or booking["guests"] + payment["guests"] > TABLES[booking["desk"]]:
+            raise ValueError("此追加人數已超過桌位容量")
+        db.execute("UPDATE bookings SET guests=guests+?,amount=amount+? WHERE id=?",
+                   (payment["guests"], actual, identifier))
+    else:
+        db.execute("UPDATE bookings SET state='paid' WHERE id=?", (identifier,))
+    issue_tickets(db, identifier, payment["guests"])
+    db.execute("""UPDATE payments SET status='confirmed',verified_amount=?,verified_at=?,bank_ref=?
+        WHERE id=?""", (actual, now, unique_ref, payment_id))
+    event(db, identifier, "入帳核對完成", now, f"{payment_id} · NT$ {actual}")
+
+
+def reject(db, identifier, payment_id, reason, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if payment["status"] != "review" or not 1 <= len(reason.strip()) <= 500:
+        raise ValueError("請填寫核對未通過的原因")
+    expires = min(now + int(settings(db)["hold_minutes"]) * 60, booking["ends"])
+    db.execute("UPDATE payments SET status='rejected',review_note=?,expires=? WHERE id=?",
+               (reason.strip(), expires, payment_id))
+    if payment["kind"] == "initial":
+        db.execute("UPDATE bookings SET state='held',expires=? WHERE id=?", (expires, identifier))
+    event(db, identifier, "轉帳核對未通過", now, reason.strip())
+
+
+def add_guests(db, identifier, count, now):
+    booking = get_booking(db, identifier)
+    count = number(count, 1, 4, "請輸入追加人數")
+    if booking["state"] != "paid" or booking["mode"] == "legacy" or booking["ends"] <= now or booking["checked_out"]:
+        raise ValueError("只有已確認且未結束的預約可以追加人數")
+    if booking["guests"] + count > TABLES[booking["desk"]]:
+        raise ValueError("追加後超過原桌位容量，請聯絡客服安排其他桌位")
+    pending = db.execute("""SELECT 1 FROM payments WHERE booking_id=? AND kind='extra'
+        AND (status='review' OR (status IN ('awaiting','rejected') AND expires>?))""",
+        (identifier, now)).fetchone()
+    if pending:
+        raise ValueError("請先處理目前追加的付款單")
+    amount = booking["rate_per_person"] * count * ((booking["ends"] - booking["starts"]) // 3600)
+    new_payment(db, identifier, "extra", count, amount, now,
+                min(now + int(settings(db)["hold_minutes"]) * 60, booking["ends"]))
+    event(db, identifier, "申請追加人數", now, f"{count} 人，NT$ {amount}")
+
+
+def cancel(db, identifier, now, admin=False, reason=""):
+    booking = get_booking(db, identifier)
+    if booking["state"] == "cancelled":
+        return
+    if not admin and (booking["state"] != "held" or db.execute(
+            "SELECT 1 FROM payments WHERE booking_id=? AND status!='awaiting'", (identifier,)).fetchone()):
+        raise ValueError("已回報轉帳或完成付款，請聯絡客服辦理取消")
+    if admin and not reason.strip():
+        raise ValueError("請記錄取消及款項處理情況")
+    db.execute("UPDATE bookings SET state='cancelled',pin=NULL WHERE id=?", (identifier,))
+    db.execute("UPDATE payments SET status='cancelled' WHERE booking_id=? AND status!='confirmed'", (identifier,))
+    event(db, identifier, "預約取消", now, reason.strip())
+
+
+def set_daily_code(db, day, mode, code):
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("請輸入有效日期")
+    if mode not in ("test", "live") or not re.fullmatch(r"[0-9]{4,12}#?", code):
+        raise ValueError("請輸入 4 至 12 位數字的入口密碼，可包含結尾 #")
+    db.execute("INSERT OR REPLACE INTO daily_codes(day,mode,code) VALUES (?,?,?)", (day, mode, code))
+
+
+def access_code(db, booking, now):
+    if booking["mode"] == "legacy" or booking["state"] != "paid":
+        return None, "付款完成並經核對後開放入場資訊。"
+    if booking["ends"] <= now or booking["checked_out"]:
+        return None, "預約已結束或已回報離場。"
+    counts = (booking["reported_guests"], booking["observed_guests"])
+    if any(count is not None and count > booking["guests"] for count in counts):
+        return None, "實到人數高於已付人數。請完成追加付款或由店方核對人數。"
+    day = taipei_time(now, "%Y-%m-%d")
+    if now < booking["starts"] - 900 or day < taipei_time(booking["starts"], "%Y-%m-%d"):
+        return None, "當日預約開始前 15 分鐘開放入口密碼。"
+    if booking["mode"] == "test":
+        db.execute("INSERT OR IGNORE INTO daily_codes(day,mode,code) VALUES (?,'test',?)",
+                   (day, f"{secrets.randbelow(1000000):06d}#"))
+    row = db.execute("SELECT code FROM daily_codes WHERE day=? AND mode=?", (day, booking["mode"])).fetchone()
+    return (row["code"], "測試入口密碼" if booking["mode"] == "test" else "今日入口電子鎖密碼") if row else (None, "今日入口密碼待店方設定，請聯絡客服。")
+
+
+def order_version(db, booking, now):
+    code, note = access_code(db, booking, now)
+    revisions = [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
+                 for p in payments(db, booking["id"])]
+    state = (booking["state"], booking["expires"] <= now, booking["ends"] <= now,
+             booking["guests"], booking["amount"], booking["reported_guests"],
+             booking["observed_guests"], booking["checked_out"], code, note, revisions)
+    return hashlib.sha256(repr(state).encode()).hexdigest()
+
+
+def record_attendance(db, identifier, count, note, now, observed):
+    booking = get_booking(db, identifier)
+    if booking["state"] != "paid" or booking["mode"] == "legacy":
+        raise ValueError("需完成付款才可回報入場")
+    if observed and now < booking["starts"] - 900:
+        raise ValueError("實到人數查核應在預約入場時段開始後進行")
+    if not observed and (not booking["starts"] - 900 <= now < booking["ends"] or booking["checked_out"]):
+        raise ValueError("目前不在有效入場時段")
+    count = number(count, 0, 99, "請輸入有效實到人數")
+    if observed:
+        db.execute("UPDATE bookings SET observed_guests=?,observed_at=?,attendance_note=? WHERE id=?",
+                   (count, now, note[:500], identifier))
+    else:
+        db.execute("UPDATE bookings SET reported_guests=? WHERE id=?", (count, identifier))
+    event(db, identifier, "店方實到查核" if observed else "顧客實到回報", now, f"{count} 人")
+
+
+def check_in_ticket(db, identifier, pin, now):
+    booking = get_booking(db, identifier)
+    if booking["state"] != "paid" or booking["mode"] == "legacy" or booking["checked_out"] or not booking["starts"] <= now < booking["ends"]:
+        raise ValueError("目前無法報到")
+    if not access_code(db, booking, now)[0]:
+        raise ValueError("目前入場權限尚未開放")
+    if not db.execute("UPDATE admission SET used=1 WHERE booking_id=? AND pin=? AND used=0",
+                      (identifier, pin)).rowcount:
+        raise ValueError("入場憑證已報到或無效")
+    event(db, identifier, "個別憑證報到", now)
+
+
+def checkout(db, identifier, now):
+    booking = get_booking(db, identifier)
+    if booking["state"] != "paid" or now < booking["starts"] or booking["checked_out"]:
+        raise ValueError("目前無法回報離場")
+    db.execute("UPDATE bookings SET checked_out=? WHERE id=?", (now, identifier))
+    event(db, identifier, "顧客回報離場", now)
+
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600000).hex()
+
+
+def admin_exists(db):
+    return db.execute("SELECT 1 FROM admin").fetchone() is not None
+
+
+def create_admin(db, password):
+    if admin_exists(db):
+        raise ValueError("管理員已設定")
+    if not 12 <= len(password) <= 200:
+        raise ValueError("請設定至少 12 個字元的管理密碼")
+    salt = secrets.token_hex(16)
+    db.execute("INSERT INTO admin VALUES(1,?,?)", (salt, password_hash(password, salt)))
+
+
+def login(db, password, now):
+    row = db.execute("SELECT * FROM admin WHERE id=1").fetchone()
+    if not row or len(password) > 200 or not hmac.compare_digest(row["password_hash"], password_hash(password, row["salt"])):
+        raise ValueError("管理密碼錯誤")
+    token = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM admin_sessions WHERE expires<=?", (now,))
+    db.execute("INSERT INTO admin_sessions VALUES(?,?,?)",
+               (hashlib.sha256(token.encode()).hexdigest(), secrets.token_urlsafe(32), now + 8 * 3600))
+    return token
+
+
+def session(db, token, now):
+    return db.execute("SELECT * FROM admin_sessions WHERE token_hash=? AND expires>?",
+                      (hashlib.sha256(token.encode()).hexdigest(), now)).fetchone()

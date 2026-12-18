@@ -1,0 +1,346 @@
+"""Server-rendered customer and owner experiences."""
+
+from html import escape
+import store
+
+
+def e(value):
+    return escape(str(value if value is not None else ""), quote=True)
+
+
+def money(value):
+    return f"NT$ {value:,}"
+
+
+def layout(content, title="一起開桌", admin=False):
+    brand = '<a class="brand" href="/"><span class="brand-mark">桌</span><span>桌由<small>ZHUOYOU</small></span></a>'
+    navigation = ('<a href="/admin">營運總覽</a><a href="/admin/settings">營運設定</a><a href="/admin/codes">每日密碼</a><a href="/">顧客網站</a>'
+                  if admin else '<a href="/#booking">預約桌位</a><a href="/info">收費與店內資訊</a><a href="/lookup">查詢預約</a><a class="nav-cta" href="/#booking">立即開桌 <span>↗</span></a>')
+    return f"""<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{e(title)}｜桌由 ZHUOYOU</title>
+    <link rel="stylesheet" href="/assets/style.css"><script src="/assets/booking.js" defer></script>
+    </head><body><header class="site-header"><div class="shell header-inner">{brand}
+    <nav aria-label="網站導覽">{navigation}</nav></div></header>
+    <main>{content}</main><footer><div class="shell footer-inner">{brand}<p>新竹 · 24 小時自助桌遊空間</p>
+    <div><a href="/info">店內資訊</a><a href="/lookup">查詢預約</a><a href="/admin">店主管理</a></div></div></footer></body></html>"""
+
+
+def alert(message, kind="info"):
+    return f'<div class="notice {kind}" role="status">{e(message)}</div>'
+
+
+def mode_notice(mode):
+    return alert("店面籌備測試中｜請勿實際匯款。", "test") if mode == "test" else ""
+
+
+def field(label, name, value="", kind="text", attrs=""):
+    return f'<label class="field"><span>{e(label)}</span><input type="{kind}" name="{name}" value="{e(value)}" {attrs}></label>'
+
+
+def textarea(label, name, value="", attrs=""):
+    return f'<label class="field"><span>{e(label)}</span><textarea name="{name}" {attrs}>{e(value)}</textarea></label>'
+
+
+def csrf(token):
+    return f'<input type="hidden" name="csrf" value="{e(token)}">'
+
+
+def home(cfg):
+    rate = int(cfg["rate"])
+    hours = "".join(f'<option value="{number}" {"selected" if number == 2 else ""}>{number} 小時</option>' for number in range(1, int(cfg["max_hours"]) + 1))
+    tables = ""
+    for table, capacity in store.TABLES.items():
+        seats = '<span></span>' * capacity
+        tables += f"""<label class="table-option" data-desk="{table}" data-capacity="{capacity}">
+          <input type="radio" name="desk" value="{table}" required>
+          <span class="table-art {'large' if capacity == 4 else 'small'}"><i></i>{seats}</span>
+          <span class="table-text"><strong>第 {table} 桌</strong><small>{capacity} 人桌</small></span>
+          <span class="table-status">查詢時段</span></label>"""
+    return layout(f"""<section class="hero"><div class="hero-photo"></div><div class="shell hero-inner">
+    <div class="hero-copy"><div class="pill"><span class="status-dot"></span> 新竹 · 24 小時自助桌遊空間</div>
+    <h1>好朋友，<br>好時光<span>。</span></h1>
+    <p>找個時間，揪上朋友，自在開桌。從桌遊到麻將，一張桌子就是你們的相聚空間。</p>
+    <div class="hero-actions"><a class="btn primary" href="#booking">立即預約 <span>↗</span></a><a class="btn glass" href="/info">了解收費與入場</a></div>
+    </div><aside class="hero-aside"><span>每人每小時</span><strong><small>NT$</small> {rate}</strong><span>8 張桌位 · 自由安排聚會</span></aside>
+    </div><div class="photo-note">空間風格示意</div></section>
+    <section class="shell process">
+      <div><span class="process-icon">01</span><div><strong>選擇桌位</strong><p>時間、人數與空桌即時查詢</p></div></div>
+      <div><span class="process-icon">02</span><div><strong>匯款並回報</strong><p>預約金額與匯款資料一次確認</p></div></div>
+      <div><span class="process-icon">03</span><div><strong>核對後自助入場</strong><p>付款核對完成，當日取得入場資訊</p></div></div>
+    </section>
+    <section class="shell booking-section" id="booking">
+      {mode_notice(cfg["mode"])}
+      <div class="section-title"><div><div class="kicker">RESERVATIONS</div><h2>預約你的桌位</h2></div><p>依人數計費，每筆預約一張桌，五人以上請分桌預約。</p></div>
+      <form id="reservation" method="post" action="/reserve" data-rate="{rate}" data-max-hours="{e(cfg["max_hours"])}">
+        <input type="hidden" name="quote" id="quote-value" value="">
+        <div class="booking-layout"><div class="panel booking-panel">
+          <div class="panel-title"><span class="step-index">1</span><div><h3>選擇日期與時段</h3><p>所有時間以台灣時間為準</p></div></div>
+          <div class="form-grid date-fields">
+            {field("日期", "date", "", "date", 'id="date" required')}
+            {field("開始時間", "time", "", "time", 'id="time" required')}
+            <label class="field"><span>遊玩時數</span><select name="hours" id="hours">{hours}</select></label>
+            <label class="field"><span>入場人數</span><div class="quantity"><button type="button" id="minus" aria-label="減少人數">−</button>
+            <input name="guests" id="guests" type="number" value="2" min="1" max="4" required><button type="button" id="plus" aria-label="增加人數">+</button></div></label>
+          </div><input type="hidden" name="start" id="start">
+          <div class="divider"></div><div class="panel-title"><span class="step-index">2</span><div><h3>選擇空桌</h3><p id="availability-note">依預約時段即時更新</p></div></div>
+          <div class="table-grid">{tables}</div>
+          <div class="divider"></div><div class="panel-title"><span class="step-index">3</span><div><h3>留下聯絡資料</h3><p>店方用於訂單確認及入場聯繫</p></div></div>
+          <div class="form-grid">{field("預約人姓名", "name", "", "text", 'required maxlength="40" autocomplete="name" placeholder="例如 王小明"')}
+          {field("手機號碼", "phone", "", "tel", 'required maxlength="16" autocomplete="tel" placeholder="0912 345 678"')}
+          {field("LINE 名稱或 ID（選填）", "contact", "", "text", 'maxlength="80" placeholder="方便有問題時聯繫"')}
+          {field("需求備註（選填）", "notes", "", "text", 'maxlength="500" placeholder="例如 想玩麻將、桌遊"')}</div>
+          <div class="divider"></div><h3>預約及入場須知</h3>
+          <ul class="rules"><li>所有入場者均需付費。追加人數請於入場或加入遊戲前補款並經核對。</li>
+          <li>完成匯款回報後，須待店方確認入帳；預約開始前 15 分鐘開放當日入口密碼。</li>
+          <li>入店後請回報實到人數及遵守時段。店方可核對付費與實到人數。</li>
+          <li>請勿轉傳入場密碼、深夜保持安靜、禁止吸菸並於離店前整理桌面。</li>
+          <li>{e(cfg["cancellation"])}</li></ul>
+          <label class="checkbox"><input type="checkbox" name="agree" value="yes" required><span>我已閱讀並同意預約須知，並同意店方為預約、付款核對與入場管理使用所提供的資料。</span></label>
+        </div><aside class="panel summary" aria-live="polite">
+          <h3>預約摘要</h3><div class="summary-date"><span id="summary-date">請選擇日期</span><strong id="summary-time">—</strong></div>
+          <dl class="summary-list"><div><dt>桌位</dt><dd id="summary-desk">請選擇</dd></div><div><dt>入場人數</dt><dd id="summary-guests">2 位</dd></div><div><dt>遊玩時數</dt><dd id="summary-hours">2 小時</dd></div>
+          <div><dt>每人每小時</dt><dd id="summary-rate">{money(rate)}</dd></div></dl><div class="total-box"><span>應付總金額</span><strong id="quote-amount">NT$ —</strong><small id="quote-breakdown">選擇時段以試算</small></div>
+          <button class="btn primary full" type="submit" id="reserve-button" disabled>建立預約・取得匯款資訊 <span>→</span></button>
+          <p class="caption">桌位保留最多 {e(cfg["hold_minutes"])} 分鐘。送出後可使用訂單編號和手機查詢。</p>
+          <div class="secure-note">付款核對完成後才會提供入場權限。</div>
+        </aside></div>
+      </form>
+    </section>
+    <section class="shell info-preview"><div><div class="kicker">BEFORE YOU PLAY</div><h2>第一次來桌由？</h2><p>了解收費、入場、遊戲租借、外食、會員及離場須知。</p></div><a class="btn outline" href="/info">查看完整店內資訊 →</a></section>""")
+
+
+def info(cfg):
+    return layout(f"""<div class="shell inner-page"><div class="section-title"><div><div class="kicker">VISIT ZHUOYOU</div><h1>收費與店內資訊</h1></div><a class="btn primary" href="/#booking">預約桌位 →</a></div>
+      {mode_notice(cfg["mode"])}
+      <div class="info-grid"><section class="panel"><h2>收費方式</h2><div class="rate-big">{money(int(cfg["rate"]))}<small>／人／小時</small></div>
+      <p>費用依實際預約人數與時數計算。例如 3 人、2 小時為 {money(int(cfg["rate"])*6)}。</p><p>最多可預約 {e(cfg["max_hours"])} 小時。原訂單金額於建立預約時確認。</p></section>
+      <section class="panel"><h2>店面與交通</h2><h3>{e(cfg["address"])}</h3><p class="preline">{e(cfg["directions"])}</p><h3>聯繫客服</h3><p class="preline">{e(cfg["contact"])}</p></section>
+      <section class="panel"><h2>自助入場流程</h2><ol class="ordered"><li>預約桌位，提供姓名、手機、人數與時數。</li><li>依訂單金額匯款，回報時間、末五碼、截圖。</li><li>等待核對，預約當日開始前 15 分鐘取得入口密碼。</li><li>入座後回報實到人數。新增玩家須先完成補款。</li><li>離開前整理桌面、依店內指示關閉燈與空調，並回報離場。</li></ol></section>
+      <section class="panel"><h2>常見問題</h2><details open><summary>可以租借桌遊嗎？</summary><p class="preline">{e(cfg["rental"])}</p></details><details><summary>可以攜帶外食嗎？</summary><p class="preline">{e(cfg["food"])}</p></details><details><summary>如何成為會員？</summary><p class="preline">{e(cfg["membership"])}</p></details><details><summary>取消或退款怎麼辦？</summary><p class="preline">{e(cfg["cancellation"])}</p></details></section>
+      </div><section class="panel rules-panel"><h2>共同維護遊玩環境</h2><ul class="rules"><li>每位入場者皆須付費，未完成付款或未經店方核對不可使用入口密碼。</li><li>請勿攜帶未付費的人員、轉傳入口密碼或超時占用桌位。</li><li>深夜保持安靜、禁止吸菸，遊戲道具及桌面保持完整乾淨。</li><li>店方可依現場情況核對入座人數與付款資料。</li></ul></section></div>""", "收費與入場規則")
+
+
+def lookup(message=""):
+    return layout(f"""<section class="shell narrow inner-page"><div class="panel"><h1>查詢預約</h1><p>輸入訂單編號與預約時填寫的手機，即可查看付款及入場進度。</p>
+    {alert(message, "error") if message else ""}<form class="stack" method="post" action="/lookup">
+    {field("訂單編號", "order_no", "", "text", 'required maxlength="12" autocomplete="off" placeholder="例如 ABC123456789"')}
+    {field("預約手機", "phone", "", "tel", 'required maxlength="16" placeholder="0912 345 678"')}
+    <button class="btn primary full">查詢我的預約 →</button></form></div></section>""", "查詢預約")
+
+
+def status(booking, now):
+    if booking["mode"] == "legacy":
+        return "舊版模擬訂單", "neutral"
+    if booking["state"] == "held":
+        return ("匯款逾期", "neutral") if now >= booking["expires"] else ("等待匯款", "amber")
+    if booking["state"] == "review":
+        return "待店方核對入帳", "amber"
+    if booking["state"] == "paid":
+        return ("預約已結束", "neutral") if now >= booking["ends"] or booking["checked_out"] else ("付款已確認", "green")
+    return "已取消", "neutral"
+
+
+def badge(label, tone):
+    return f'<span class="badge {tone}">{e(label)}</span>'
+
+
+def payment_form(payment, booking, now):
+    amount = payment["amount"]
+    action = f'/booking/{booking["id"]}/report/{payment["id"]}'
+    return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
+      <div class="form-grid">
+      {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
+      {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
+      {field("匯款日期與時間（台灣）", "transferred_at", store.taipei_time(now, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}
+      </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required></label>
+      <button class="btn primary full">送出匯款資料，等待核對 →</button></form>"""
+
+
+def payment_card(payment, booking, now):
+    labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
+    kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
+    state = payment["status"]
+    shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
+    content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
+    if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
+        content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
+        if payment["review_note"]:
+            content += alert(payment["review_note"], "error")
+        content += payment_form(payment, booking, now)
+    elif state == "review":
+        content += alert(f'已收到 NT$ {payment["reported_amount"]:,} 的匯款回報，末五碼 {payment["last_five"]}。店方確認實際入帳後會更新此頁。')
+    elif state == "confirmed":
+        content += f'<p class="caption">核對時間 {store.taipei_time(payment["verified_at"])}</p>'
+    elif payment["review_note"]:
+        content += alert(payment["review_note"], "error")
+    return f'<section class="payment-card">{content}</section>'
+
+
+def booking_page(db, booking, now):
+    cfg = store.settings(db)
+    identifier = booking["id"]
+    path = f"/booking/{identifier}"
+    label, color = status(booking, now)
+    records = store.payments(db, identifier)
+    code, message = store.access_code(db, booking, now)
+    paid = sum(p["verified_amount"] or 0 for p in records if p["status"] == "confirmed")
+    order_number = booking["order_no"] or "舊版訂單"
+    duration = (booking["ends"] - booking["starts"]) // 3600
+    steps = "".join(f'<div class="timeline-step {"done" if done else ""}"><span>{i}</span>{title}</div>'
+                    for i, title, done in ((1, "預約建立", True), (2, "匯款回報", booking["state"] in ("review", "paid")), (3, "入帳核對", booking["state"] == "paid"), (4, "當日入場", bool(code))))
+    bank = ""
+    if any(p["status"] in ("awaiting", "rejected") and p["expires"] > now for p in records) and booking["state"] != "cancelled":
+        if booking["mode"] == "test":
+            bank = f"""<section class="bank-card"><div class="kicker">BANK TRANSFER</div><h3>匯款資訊（測試）</h3>
+            <dl class="summary-list"><div><dt>銀行／代碼</dt><dd>待店主設定</dd></div><div><dt>收款戶名</dt><dd>待店主設定</dd></div><div><dt>收款帳號</dt><dd>測試模式，無實際帳號</dd></div></dl>
+            {alert("此訂單僅為測試。請勿實際匯款，可上傳一般測試圖片練習核對流程。", "test")}</section>"""
+        elif booking["mode"] == "live":
+            bank = f"""<section class="bank-card"><div><div class="kicker">BANK TRANSFER</div><h3>匯款資訊</h3></div>
+            <dl class="summary-list"><div><dt>銀行</dt><dd>{e(booking["bank_name"])}（{e(booking["bank_code"])}）</dd></div>
+            <div><dt>戶名</dt><dd>{e(booking["bank_holder"])}</dd></div><div><dt>帳號</dt><dd class="bank-number">{e(booking["bank_account"])}</dd></div></dl>
+            <button class="btn outline copy" type="button" data-copy="{e(booking["bank_account"])}">複製匯款帳號</button></section>"""
+    cards = "".join(payment_card(p, booking, now) for p in records)
+    checkin = ""
+    extra = ""
+    if booking["state"] == "paid" and booking["mode"] != "legacy":
+        if not booking["checked_out"] and now < booking["ends"]:
+            remaining = store.TABLES[booking["desk"]] - booking["guests"]
+            if remaining:
+                extra = f"""<section class="panel"><h3>增加入場人數</h3><p>原時段依每位完整預約時數計價，追加付款核對後才增加已付人數。</p>
+                <form class="inline-form" method="post" action="{path}/extra">{field("追加人數", "count", 1, "number", f'required min="1" max="{remaining}"')}<button class="btn outline">建立追加付款單</button></form></section>"""
+            if now >= booking["starts"] - 900 and store.taipei_time(now, "%Y-%m-%d") >= store.taipei_time(booking["starts"], "%Y-%m-%d"):
+                tickets = db.execute("SELECT pin,used FROM admission WHERE booking_id=? ORDER BY rowid", (identifier,)).fetchall()
+                ticket_list = "".join(f'<div class="ticket"><span>第 {index} 位</span><strong>{e(ticket["pin"])}</strong>'
+                                      + ('<span class="badge green">已報到</span>' if ticket["used"] else f'<form method="post" action="{path}/ticket"><input type="hidden" name="pin" value="{e(ticket["pin"])}"><button class="btn mini outline">報到</button></form>') + '</div>'
+                                      for index, ticket in enumerate(tickets, 1)) if code else ""
+                checkin = f"""<section class="panel"><h3>入座與離場回報</h3><p>已付費人數 {booking["guests"]} 位。請依實際人數回報，每位玩家保有各自的報到憑證。</p>
+                <form class="inline-form" method="post" action="{path}/attendance">{field("實到人數", "count", booking["reported_guests"] if booking["reported_guests"] is not None else booking["guests"], "number", 'required min="0" max="99"')}<button class="btn outline">回報入座</button></form>
+                {ticket_list}<form method="post" action="{path}/checkout"><label class="checkbox"><input type="checkbox" name="cleaned" value="yes" required>我已整理桌面，依店內指示處理燈光、冷氣與物品。</label><button class="btn outline">回報離場</button></form></section>"""
+            if booking["observed_guests"] is not None and booking["observed_guests"] > booking["guests"]:
+                checkin = alert(f'店方核對實到 {booking["observed_guests"]} 人，已付 {booking["guests"]} 人。請先為差額人數補款。', "error") + checkin
+    access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'
+    cancel_form = (f'<form method="post" action="{path}/cancel"><button class="btn outline full">取消尚未匯款的預約</button></form>'
+                   if booking["state"] == "held" and all(p["status"] == "awaiting" for p in records) and booking["expires"] > now else "")
+    return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
+    <div id="order-update" aria-live="polite"></div>
+    {mode_notice(booking["mode"])}<div class="timeline">{steps}</div>
+    <div class="booking-layout"><div class="stack">
+      <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>依付款單金額匯款並回報，等待實際入帳確認。</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
+      <section class="panel access-panel"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
+      {extra}{checkin}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
+      <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
+      <div class="total-box"><span>目前訂單總額</span><strong>{money(booking["amount"])}</strong></div>
+      <button class="btn outline full copy" type="button" data-copy="{e(order_number)}">複製訂單編號</button>
+      <a class="btn outline full" href="{path}">重新整理訂單狀態</a>{cancel_form}<p class="caption">請保留訂單編號與手機以便查詢。{e(booking["rules_snapshot"] or cfg["cancellation"])}</p>
+      </aside></div></section>""", "我的預約")
+
+
+def admin_login(setup=False, message=""):
+    title = "首次設定管理員" if setup else "店主管理登入"
+    return layout(f"""<section class="shell inner-page narrow"><div class="panel"><div class="kicker">OWNER PORTAL</div><h1>{title}</h1><p>{'請設定至少 12 個字元的管理密碼，密碼將以雜湊保存。' if setup else '管理預約、核對入帳、人數與每日入口密碼。'}</p>
+    {alert(message, "error") if message else ""}<form method="post" action="/admin/{'setup' if setup else 'login'}" class="stack">
+    {field("管理密碼", "password", "", "password", 'required minlength="12" maxlength="200" autocomplete="new-password"' if setup else 'required maxlength="200" autocomplete="current-password"')}
+    {field("再次輸入密碼", "confirm", "", "password", 'required minlength="12" maxlength="200" autocomplete="new-password"') if setup else ""}
+    <button class="btn primary full">{'建立管理帳號' if setup else '登入管理後台'} →</button></form></div></section>""", title)
+
+
+def admin_dashboard(db, token, now, selected="all"):
+    cfg = store.settings(db)
+    rows = db.execute("SELECT * FROM bookings ORDER BY created DESC,starts DESC").fetchall()
+    counters = {
+        "review": sum(row["state"] == "review" for row in rows if row["mode"] != "legacy"),
+        "paid": sum(row["state"] == "paid" and row["ends"] > now for row in rows if row["mode"] != "legacy"),
+        "mismatch": sum(any(count is not None and count != row["guests"] for count in (row["observed_guests"], row["reported_guests"])) for row in rows if row["state"] == "paid"),
+    }
+    # Additional payment reviews on already confirmed orders are included.
+    counters["review"] = db.execute("SELECT count(*) FROM payments WHERE status='review'").fetchone()[0]
+    total = db.execute("""SELECT COALESCE(sum(p.verified_amount),0) FROM payments p JOIN bookings b ON b.id=p.booking_id
+         WHERE p.status='confirmed' AND b.mode=?""", (cfg["mode"],)).fetchone()[0]
+    reviews = {r[0] for r in db.execute("SELECT DISTINCT booking_id FROM payments WHERE status='review'")}
+    items = ""
+    for row in rows:
+        if selected == "review" and row["id"] not in reviews:
+            continue
+        if selected == "mismatch" and (row["state"] != "paid" or not any(count is not None and count != row["guests"] for count in (row["observed_guests"],row["reported_guests"]))):
+            continue
+        title, tone = status(row, now)
+        actual = "—" if row["observed_guests"] is None else str(row["observed_guests"])
+        paid_guests = row["guests"] if row["state"] == "paid" and row["mode"] != "legacy" else 0
+        mode_label = {"test": "測試", "live": "正式", "legacy": "舊版"}[row["mode"]]
+        items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["id"] in reviews and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
+    return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
+    <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
+    {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
+      <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
+      <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
+      <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
+
+
+def admin_settings(cfg, token):
+    options = f'<label class="field"><span>營運模式</span><select name="mode"><option value="test" {"selected" if cfg["mode"]=="test" else ""}>本機測試（勿實際匯款）</option><option value="live" {"selected" if cfg["mode"]=="live" else ""}>正式匯款資訊</option></select></label>'
+    return layout(f"""<section class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">STORE SETTINGS</div><h1>營運設定</h1><p>設定後會套用至新訂單。既有訂單保留建立當時的費率與匯款資料。</p></div></div><form method="post" action="/admin/settings" class="stack">{csrf(token)}
+    <section class="panel"><h2>費率及收款</h2><div class="form-grid">{options}
+    {field("每人每小時（元）","rate",cfg["rate"],"number",'required min="1" max="10000"')}
+    {field("預約時數上限","max_hours",cfg["max_hours"],"number",'required min="1" max="24"')}
+    {field("匯款保留分鐘","hold_minutes",cfg["hold_minutes"],"number",'required min="5" max="120"')}
+    {field("銀行名稱","bank_name",cfg["bank_name"],"text",'maxlength="80"')}
+    {field("銀行代碼","bank_code",cfg["bank_code"],"text",'inputmode="numeric" maxlength="3"')}
+    {field("收款戶名","bank_holder",cfg["bank_holder"],"text",'maxlength="80"')}
+    {field("收款帳號","bank_account",cfg["bank_account"],"text",'inputmode="numeric" maxlength="20"')}
+    </div><p class="caption">正式模式需完整填寫銀行資料。每筆報帳仍需管理員確認銀行實際入帳，系統目前未連接銀行 API。</p></section>
+    <section class="panel"><h2>顧客資訊與規則</h2><div class="form-grid">
+    {field("店址","address",cfg["address"],"text",'maxlength="500"')}{textarea("交通與入場指南","directions",cfg["directions"],'maxlength="2000"')}
+    {textarea("客服聯絡方式","contact",cfg["contact"],'maxlength="2000"')}{textarea("外食規則","food",cfg["food"],'maxlength="2000"')}
+    {textarea("桌遊租借","rental",cfg["rental"],'maxlength="2000"')}{textarea("會員辦法","membership",cfg["membership"],'maxlength="2000"')}
+    {textarea("預約取消與退款","cancellation",cfg["cancellation"],'maxlength="2000"')}</div></section><button class="btn primary">儲存營運設定</button></form></section>""", "營運設定", True)
+
+
+def admin_codes(db, token, now):
+    cfg = store.settings(db)
+    rows = db.execute("SELECT * FROM daily_codes ORDER BY day DESC,mode").fetchall()
+    lines = "".join(f'<tr><td>{e(row["day"])}</td><td>{e("正式" if row["mode"]=="live" else "測試")}</td><td><strong>{e(row["code"])}</strong></td></tr>' for row in rows)
+    return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><h1>每日入口密碼</h1><p>正式密碼應與實際電子鎖設定一致。測試密碼僅用於演示。</p></div></div>
+    <div class="info-grid"><section class="panel"><h2>設定指定日期</h2><form method="post" action="/admin/codes" class="stack">{csrf(token)}
+    {field("日期","day",store.taipei_time(now,"%Y-%m-%d"),"date","required")}
+    <label class="field"><span>模式</span><select name="mode"><option value="test" {"selected" if cfg["mode"]=="test" else ""}>測試</option><option value="live" {"selected" if cfg["mode"]=="live" else ""}>正式</option></select></label>
+    {field("入口密碼","code","","text",'required maxlength="13" autocomplete="off" placeholder="4 至 12 位數字，可加 #"')}
+    <button class="btn primary">儲存當日密碼</button></form></section><section class="panel"><h2>已設定的日期</h2><div class="table-scroll"><table><thead><tr><th>日期</th><th>模式</th><th>密碼</th></tr></thead><tbody>{lines or '<tr><td colspan="3">尚未設定</td></tr>'}</tbody></table></div></section></div></div>""", "每日入口密碼", True)
+
+
+def admin_booking(db, booking, token, now):
+    identifier = booking["id"]
+    base = f"/admin/booking/{identifier}"
+    label, tone = status(booking, now)
+    cards = ""
+    for p in store.payments(db, identifier):
+        kind = "預約費用" if p["kind"] == "initial" else f'追加 {p["guests"]} 人'
+        card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消"}[p["status"]],"amber")}</div>'
+        if p["reported_amount"]:
+            card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
+        if p["status"] == "review":
+            card += f"""<div class="divider"></div>{alert("請開啟銀行實際入帳紀錄，核對付款和金額。截圖僅供查核。", "test")}
+            <form method="post" action="{base}/approve/{p["id"]}" class="stack">{csrf(token)}
+            <div class="form-grid">{field("實際入帳金額","verified_amount",p["amount"],"number",'required min="1"')}{field("銀行交易識別碼（唯一）","bank_ref","","text",'required maxlength="100" placeholder="銀行明細交易序號"')}</div>
+            <label class="checkbox"><input type="checkbox" name="checked" value="yes" required>我已核對實際入帳紀錄、收款帳號及金額。此交易尚未用於其他訂單。</label><button class="btn primary">確認入帳並增加入場權限</button></form>
+            <form method="post" action="{base}/reject/{p["id"]}" class="stack">{csrf(token)}{field("核對未通過原因","reason","","text",'required maxlength="500"')}<button class="btn outline">拒絕並要求重新回報</button></form>"""
+        elif p["status"] == "confirmed":
+            card += f'<p>已確認 {money(p["verified_amount"])} · {e(p["bank_ref"])} · {store.taipei_time(p["verified_at"])}</p>'
+        elif p["review_note"]:
+            card += alert(p["review_note"], "error")
+        cards += f'<section class="payment-card">{card}</section>'
+    actual = booking["observed_guests"]
+    mismatch = any(count is not None and count != booking["guests"] for count in (actual, booking["reported_guests"]))
+    audit_rows = db.execute("SELECT * FROM audit WHERE booking_id=? ORDER BY id DESC", (identifier,)).fetchall()
+    records = "".join(f'<li><span>{store.taipei_time(item["at"])}</span><strong>{e(item["event"])}</strong><span>{e(item["note"])}</span></li>' for item in audit_rows)
+    attendance_form = ""
+    if booking["state"] == "paid" and booking["mode"] != "legacy" and booking["starts"]-900 <= now:
+        attendance_form = f'<form method="post" action="{base}/attendance" class="stack">{csrf(token)}{field("人工查核實到人數","count",actual if actual is not None else booking["guests"],"number", "required min=0 max=99")}{textarea("現場查核備註","note",booking["attendance_note"],"maxlength=500")}<button class="btn primary">儲存人工查核</button></form>'
+    cancel_form = ""
+    if booking["state"] != "cancelled" and booking["mode"] != "legacy":
+        cancel_form = f'<section class="panel"><h3>取消與款項處理</h3><p>確認實際款項與已告知顧客的退款處理後，記錄理由取消。已看過的共用門鎖密碼可能需要在實體設備更換。</p><form method="post" action="{base}/cancel" class="stack">{csrf(token)}{textarea("取消及款項處理備註","reason","","required maxlength=500")}<button class="btn outline">取消預約</button></form></section>'
+    return layout(f"""<section class="shell inner-page admin-page"><div class="section-title"><div><h1>訂單 {e(booking["order_no"] or "舊版")}</h1><p>{badge(label,tone)} · {e(booking["mode"])}</p></div><a class="btn outline" href="/admin">返回訂單管理</a></div>
+    <div class="booking-layout"><div class="stack"><section class="panel"><h2>付款查核</h2>{cards or alert("舊版模擬紀錄，未產生正式付款單。")}</section><section class="panel"><h2>付款與入場紀錄</h2><ul class="audit">{records or '<li>尚無紀錄</li>'}</ul></section>{cancel_form}</div>
+    <div class="stack"><section class="panel"><h3>預約資訊</h3><dl class="summary-list"><div><dt>聯絡人</dt><dd>{e(booking["customer_name"])}</dd></div><div><dt>手機</dt><dd>{e(booking["phone"])}</dd></div><div><dt>LINE</dt><dd>{e(booking["contact"]) or "—"}</dd></div><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約</dt><dd>{store.taipei_time(booking["starts"])} 至 {store.taipei_time(booking["ends"])}</dd></div><div><dt>備註</dt><dd>{e(booking["notes"]) or "—"}</dd></div></dl><a class="btn outline" href="/booking/{identifier}">顧客訂單頁 →</a></section>
+    <section class="panel"><h3>實到人數查核</h3><div class="attendance-stats"><div><span>已付人數</span><strong>{booking["guests"] if booking["state"]=="paid" and booking["mode"]!="legacy" else 0}</strong></div><div><span>顧客回報</span><strong>{booking["reported_guests"] if booking["reported_guests"] is not None else "—"}</strong></div><div><span>店方查核</span><strong>{actual if actual is not None else "—"}</strong></div></div>
+    {alert("人數不一致，請聯絡顧客確認並補收應付費用。", "error") if mismatch else ""}<p class="caption">目前使用人工查核。後續可將監視器計數結果接入此紀錄。</p>{attendance_form}</section></div></div></section>""", "訂單管理", True)

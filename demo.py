@@ -1,16 +1,23 @@
 """Local-only reservation, payment and door access demonstration."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 from secrets import randbelow, token_urlsafe
 import sqlite3
+import sys
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
+import webbrowser
 
 DATABASE = Path(__file__).with_name("demo.sqlite3")
+FRONTEND = Path(__file__).with_name("frontend")
 TAIPEI = timezone(timedelta(hours=8))
-RATE = 200
+RATE_PER_PERSON = int(os.environ.get("ZHUOYOU_RATE_PER_PERSON", "50"))
+if RATE_PER_PERSON <= 0:
+    raise ValueError("ZHUOYOU_RATE_PER_PERSON 必須為正整數")
 SHOP_CAPACITY = 22  # Demo only. Set after site approval.
 TABLES = {1: 4, 2: 4, 3: 4, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2}
 
@@ -25,7 +32,7 @@ def transaction():
         db.close()
 
 def setup():
-    with sqlite3.connect(DATABASE) as db:
+    with closing(sqlite3.connect(DATABASE)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS bookings (
             id TEXT PRIMARY KEY, desk INTEGER, starts INTEGER, ends INTEGER,
             amount INTEGER, expires INTEGER, state TEXT, pin TEXT
@@ -34,6 +41,8 @@ def setup():
         columns = {column[1] for column in db.execute("PRAGMA table_info(bookings)")}
         if "guests" not in columns:
             db.execute("ALTER TABLE bookings ADD COLUMN guests INTEGER NOT NULL DEFAULT 4")
+        if "rate_per_person" not in columns:
+            db.execute("ALTER TABLE bookings ADD COLUMN rate_per_person INTEGER")
         db.execute("""CREATE TABLE IF NOT EXISTS admission (
             booking_id TEXT NOT NULL, pin TEXT UNIQUE NOT NULL, used INTEGER DEFAULT 0
         )""")
@@ -64,8 +73,11 @@ def reserve(db, desk, starts, hours, now, guests=4):
         if concurrent_guests > SHOP_CAPACITY:
             raise ValueError("該時段店內預約總名額不足")
     identifier = token_urlsafe(24)
-    db.execute("INSERT INTO bookings (id, desk, starts, ends, amount, expires, state, guests) VALUES (?, ?, ?, ?, ?, ?, 'held', ?)",
-               (identifier, desk, starts, ends, RATE * hours, min(now + 600, starts), guests))
+    amount = RATE_PER_PERSON * guests * hours
+    db.execute("""INSERT INTO bookings
+        (id, desk, starts, ends, amount, expires, state, guests, rate_per_person)
+        VALUES (?, ?, ?, ?, ?, ?, 'held', ?, ?)""",
+        (identifier, desk, starts, ends, amount, min(now + 600, starts), guests, RATE_PER_PERSON))
     return identifier
 
 def pay(db, booking, now):
@@ -102,20 +114,51 @@ def cancel(db, booking, now):
     db.execute("UPDATE bookings SET state='cancelled', pin=NULL WHERE id=?", (booking["id"],))
 
 TABLE_OPTIONS = "".join(
-    f'<option value="{desk}">第 {desk} 桌（最多 {capacity} 位）</option>'
+    f'<option value="{desk}" data-capacity="{capacity}">第 {desk} 桌 · {capacity} 人桌</option>'
     for desk, capacity in TABLES.items()
 )
 
-HOME = f"""<h2>預約桌位</h2>
-<form method=post action=/reserve>
-<label>桌號 <select name=desk>{TABLE_OPTIONS}</select></label>
-<label>開始時間（台灣） <input required name=start type=datetime-local></label>
-<label>時數 <input required name=hours type=number min=1 max=4 value=2></label>
-<label>入場人數 <input required name=guests type=number min=1 max=4 value=2></label>
-<button>保留時段</button></form>
-<h2>模擬店門</h2><p>付款完成後，訂單頁會自動顯示依入場人數顯示六位入場碼，每位一組。這裡模擬客人在店門口輸入收到的碼。</p><form method=post action=/door>
-<label>訂單上的六位入場碼 <input required name=pin inputmode=numeric pattern="[0-9]{6}"></label>
-<button>驗證門禁</button></form>"""
+HOME = f"""<section class="hero">
+<div>
+  <p class="eyebrow">新竹 · 24 小時自助桌遊與麻將空間（規劃中）</p>
+  <h1>隨時相聚，<br>自在開桌。</h1>
+  <p class="intro">選擇桌位、時間和人數，線上完成預約。預約付款後，每位玩家取得自己的入場憑證。</p>
+  <a class="button hero-button" href="#reserve">開始預約 <span aria-hidden="true">↗</span></a>
+</div>
+<div class="hero-facts">
+  <div><strong>3</strong><span>張四人桌</span></div>
+  <div><strong>5</strong><span>張雙人桌</span></div>
+  <div><strong>24h</strong><span>規劃營業時間</span></div>
+</div>
+</section>
+<div class="section-heading" id="reserve">
+  <h2>預約桌位</h2>
+  <p>試算價格 NT$ {RATE_PER_PERSON}／人／小時</p>
+</div>
+<form method="post" action="/reserve" id="reservation" class="card reservation">
+  <div class="fields">
+    <label>桌位 <select name="desk" id="desk">{TABLE_OPTIONS}</select></label>
+    <label>開始時間（台灣） <input required name="start" id="start" type="datetime-local"></label>
+    <label>預約時數 <input required name="hours" id="hours" type="number" min="1" max="4" value="2"></label>
+    <label>入場人數 <input required name="guests" id="guests" type="number" min="1" max="4" value="2"></label>
+    <p class="hint" id="capacity">這張桌位最多 4 人，預約保留最多 10 分鐘。</p>
+  </div>
+  <div class="quote" data-rate="{RATE_PER_PERSON}" aria-live="polite">
+    <p>預估總金額</p>
+    <strong id="quote-amount">NT$ {RATE_PER_PERSON * 4:,}</strong>
+    <p id="quote-breakdown">{RATE_PER_PERSON} 元 × 2 人 × 2 小時</p>
+    <button type="submit">保留時段 <span aria-hidden="true">→</span></button>
+    <p class="hint">測試計費，實際費率與桌位待店面確定。</p>
+  </div>
+</form>
+<section id="door">
+  <div class="section-heading"><h2>模擬入場</h2></div>
+  <form class="card access-card" method="post" action="/door">
+    <p>模擬付款後，每位玩家可在訂單頁取得六位數入場碼。預約期間可在這裡驗證，每組新碼限使用一次。</p>
+    <label>入場碼 <input required name="pin" inputmode="numeric" pattern="[0-9]{{6}}" maxlength="6" placeholder="000000"></label>
+    <button type="submit">驗證入場碼</button>
+  </form>
+</section>"""
 
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
@@ -123,15 +166,15 @@ class Handler(BaseHTTPRequestHandler):
         self.log_message("HTTP response %s (%s bytes)", code, size)
 
     def page(self, content, status=200):
-        body = ("""<!doctype html><html lang=zh-Hant><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>桌由預約原型</title><style>
-body{background:#f6f4eb;color:#17312b;font:17px system-ui;max-width:38rem;margin:3rem auto;padding:0 1rem}
-form{background:white;border-radius:1rem;padding:1rem;margin:1rem 0}label{display:block;margin:.7rem 0}
-input,select,button{font:inherit;padding:.4rem}button{background:#175746;color:white;border:0;border-radius:.4rem}
-a{color:#175746}</style><h1>桌由</h1>
-<p>本機測試。每桌每小時 NT$200。付款、退款與門禁皆為模擬。</p>"""
-                + content + '<p><a href="/">回首頁</a></p></html>').encode()
+        body = ("""<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桌由 Zhuoyou｜自助桌遊預約</title>
+<link rel="stylesheet" href="/assets/style.css"><script src="/assets/booking.js" defer></script>
+</head><body><header class="header">
+<a class="brand" href="/"><strong>桌由</strong><span>ZHUOYOU</span></a>
+<nav aria-label="主要導覽"><a href="/#reserve">預約桌位</a><a href="/#door">模擬入場</a></nav>
+</header><main><div class="demo-banner">本機測試版 · 付款、退款及門禁均為模擬</div>"""
+                + content + '</main><footer><a href="/">桌由 Zhuoyou</a><span>新竹市 · 店面籌備中</span></footer></body></html>').encode()
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -152,6 +195,16 @@ a{color:#175746}</style><h1>桌由</h1>
 
     def handle_request(self, post):
         parts = urlsplit(self.path).path.strip("/").split("/")
+        if not post and parts in (["assets", "style.css"], ["assets", "booking.js"]):
+            asset = FRONTEND / parts[1]
+            body = asset.read_bytes()
+            content_type = "text/css" if parts[1].endswith(".css") else "text/javascript"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type + "; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         try:
             data = {}
             if post:
@@ -170,11 +223,12 @@ a{color:#175746}</style><h1>桌由</h1>
                     db.commit()
                     return self.redirect(identifier)
                 elif post and parts == ["door"]:
-                    content = "<p>允許進入</p>" if door_allows(db, data["pin"][0], now) else "<p>無法進入</p>"
+                    result = "允許進入" if door_allows(db, data["pin"][0], now) else "無法進入"
+                    content = f'<section class="card result"><h1>{result}</h1><p><a href="/#door">返回入場驗證</a></p></section>'
                 elif len(parts) >= 2 and parts[0] == "booking":
                     booking = db.execute("SELECT * FROM bookings WHERE id=?", (parts[1],)).fetchone()
                     if booking is None:
-                        return self.page("<p>查無訂單</p>", 404)
+                        return self.page('<section class="card result"><h1>查無訂單</h1><a href="/">回首頁</a></section>', 404)
                     if post and parts[2:] in (["pay"], ["cancel"]):
                         action = pay if parts[2] == "pay" else cancel
                         action(db, booking, now)
@@ -189,7 +243,7 @@ a{color:#175746}</style><h1>桌由</h1>
             self.page(content)
         except (ValueError, KeyError) as exc:
             message = str(exc) if isinstance(exc, ValueError) else "缺少表單資料"
-            self.page(f"<p>{escape(message)}</p>", 400)
+            self.page(f'<section class="card result"><h1>請確認預約資料</h1><p>{escape(message)}</p><a href="/#reserve">返回預約</a></section>', 400)
 
     @staticmethod
     def booking_page(db, booking, now):
@@ -200,9 +254,20 @@ a{color:#175746}</style><h1>桌由</h1>
         status = {"held": "待付款", "paid": "已模擬付款", "cancelled": "已取消"}[state]
         if state == "held" and now >= booking["expires"]:
             status = "保留已失效"
-        content = f'<h2>{status}</h2><p>第 {booking["desk"]} 桌 · {booking["guests"]} 位 · {start} 到 {end} · NT${booking["amount"]}</p>'
+        rate = booking["rate_per_person"]
+        hours = (booking["ends"] - booking["starts"]) // 3600
+        breakdown = f'NT$ {rate} × {booking["guests"]} 人 × {hours} 小時' if rate is not None else "原訂單金額"
+        content = f"""<section class="card result">
+        <p class="eyebrow">預約詳情</p><h1>{status}</h1>
+        <dl class="details">
+          <div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div>
+          <div><dt>入場人數</dt><dd>{booking["guests"]} 位</dd></div>
+          <div><dt>預約時段（台灣）</dt><dd>{start} 至 {end}</dd></div>
+          <div><dt>費用明細</dt><dd>{breakdown}</dd></div>
+        </dl><p class="total">NT$ {booking["amount"]:,}</p>"""
         if status == "待付款":
-            content += f'<form method=post action="{path}/pay"><button>模擬付款成功</button></form>'
+            expires = datetime.fromtimestamp(booking["expires"], TAIPEI).strftime("%H:%M")
+            content += f'<p>請於台灣時間 {expires} 前完成模擬付款。</p><form method="post" action="{path}/pay"><button>模擬付款成功</button></form>'
         if state == "paid" and now < booking["ends"]:
             tickets = db.execute("SELECT pin, used FROM admission WHERE booking_id=? ORDER BY rowid",
                                  (booking["id"],)).fetchall()
@@ -210,12 +275,37 @@ a{color:#175746}</style><h1>桌由</h1>
                 content += f'<p>舊訂單入場碼 <strong>{booking["pin"]}</strong></p>'
             for number, ticket in enumerate(tickets, 1):
                 label = "已報到" if ticket["used"] else "未報到"
-                content += f'<p>第 {number} 位入場碼 <strong>{ticket["pin"]}</strong> · {label}</p>'
+                content += f'<div class="ticket"><span>第 {number} 位</span><strong>{ticket["pin"]}</strong><span>{label}</span></div>'
         if state != "cancelled" and now < booking["starts"] and status != "保留已失效":
-            content += f'<form method=post action="{path}/cancel"><button>取消預約</button></form>'
-        return content
+            content += f'<form method="post" action="{path}/cancel"><button class="secondary">取消預約</button></form>'
+        return content + '<p><a href="/">回首頁</a></p></section>'
+
+def run_server(open_browser=False):
+    url = "http://127.0.0.1:8000"
+    setup()
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+    except OSError:
+        # The desktop shortcut can also reopen an already running demo.
+        if open_browser:
+            try:
+                with urlopen(url, timeout=2) as response:
+                    is_demo = "桌由 Zhuoyou｜自助桌遊預約".encode() in response.read()
+            except OSError:
+                is_demo = False
+            if is_demo:
+                webbrowser.open(url)
+                return
+        raise
+    with server:
+        print(url, flush=True)
+        if open_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\n桌由測試網站已關閉。", flush=True)
+
 
 if __name__ == "__main__":
-    setup()
-    print("http://127.0.0.1:8000", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+    run_server(open_browser="--open" in sys.argv)

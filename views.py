@@ -154,11 +154,13 @@ def badge(label, tone):
 def payment_form(payment, booking, now):
     amount = payment["amount"]
     action = f'/booking/{booking["id"]}/report/{payment["id"]}'
+    latest_transfer = store.taipei_time(booking["checked_out"] or now, "%Y-%m-%dT%H:%M")
+    transfer_attrs = f'required max="{latest_transfer}"' if booking["checked_out"] else "required"
     return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
       <div class="form-grid">
       {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
-      {field("匯款日期與時間（台灣）", "transferred_at", store.taipei_time(now, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}
+      {field("匯款日期與時間（台灣）", "transferred_at", latest_transfer, "datetime-local", transfer_attrs)}
       </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required></label>
       <button class="btn primary full">送出匯款資料，等待核對 →</button></form>"""
 
@@ -171,9 +173,14 @@ def payment_card(payment, booking, now):
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
+    if booking["checked_out"] and state in ("awaiting", "rejected"):
+        shown_state = "已離場，停止收款"
     content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
-    if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
-        content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
+    if store.can_report_payment(booking, payment, now):
+        if booking["checked_out"]:
+            content += alert("已回報離場。若離場前已完成轉帳，請補充原匯款憑證，請勿再次匯款。")
+        else:
+            content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
         if payment["review_note"]:
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now)
@@ -210,10 +217,11 @@ def booking_page(db, booking, now):
     paid = sum(p["verified_amount"] or 0 for p in records if p["status"] == "confirmed")
     order_number = booking["order_no"] or "舊版訂單"
     duration = (booking["ends"] - booking["starts"]) // 3600
+    payment_hint = "查閱本次付款紀錄。若先前款項待核對，請聯絡客服。" if booking["checked_out"] or booking["ends"] <= now else "依付款單金額匯款並回報，等待實際入帳確認。"
     steps = "".join(f'<div class="timeline-step {"done" if done else ""}"><span>{i}</span>{title}</div>'
                     for i, title, done in ((1, "預約建立", True), (2, "匯款回報", booking["state"] in ("review", "paid")), (3, "入帳核對", booking["state"] == "paid"), (4, "當日入場", bool(code))))
     bank = ""
-    if any(p["status"] in ("awaiting", "rejected") and p["expires"] > now for p in records) and booking["state"] != "cancelled":
+    if not booking["checked_out"] and any(store.can_report_payment(booking, payment, now) for payment in records):
         if booking["mode"] == "test":
             bank = f"""<section class="bank-card"><div class="kicker">BANK TRANSFER</div><h3>匯款資訊（測試）</h3>
             <dl class="summary-list"><div><dt>銀行／代碼</dt><dd>待店主設定</dd></div><div><dt>收款戶名</dt><dd>待店主設定</dd></div><div><dt>收款帳號</dt><dd>測試模式，無實際帳號</dd></div></dl>
@@ -249,7 +257,7 @@ def booking_page(db, booking, now):
     <div id="order-update" aria-live="polite"></div>
     {mode_notice(booking["mode"])}<div class="timeline">{steps}</div>
     <div class="booking-layout"><div class="stack">
-      <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>依付款單金額匯款並回報，等待實際入帳確認。</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
+      <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>{payment_hint}</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
       <section class="panel access-panel"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
       {extra}{checkin}{customer_refunds(db, booking, paid)}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
       <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
@@ -406,10 +414,11 @@ def admin_booking(db, booking, token, now):
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
         if p["status"] == "review":
+            approve_label = "確認已收款（預約已結束）" if booking["checked_out"] or booking["ends"] <= now else "確認入帳並增加入場權限"
             card += f"""<div class="divider"></div>{alert("請開啟銀行實際入帳紀錄，核對付款和金額。截圖僅供查核。", "test")}
             <form method="post" action="{base}/approve/{p["id"]}" class="stack">{csrf(token)}
             <div class="form-grid">{field("實際入帳金額","verified_amount",p["amount"],"number",'required min="1"')}{field("銀行交易識別碼（唯一）","bank_ref","","text",'required maxlength="100" placeholder="銀行明細交易序號"')}</div>
-            <label class="checkbox"><input type="checkbox" name="checked" value="yes" required>我已核對實際入帳紀錄、收款帳號及金額。此交易尚未用於其他訂單。</label><button class="btn primary">確認入帳並增加入場權限</button></form>
+            <label class="checkbox"><input type="checkbox" name="checked" value="yes" required>我已核對實際入帳紀錄、收款帳號及金額。此交易尚未用於其他訂單。</label><button class="btn primary">{approve_label}</button></form>
             <form method="post" action="{base}/reject/{p["id"]}" class="stack">{csrf(token)}{field("核對未通過原因","reason","","text",'required maxlength="500"')}<button class="btn outline">拒絕並要求重新回報</button></form>"""
         elif p["status"] == "confirmed":
             card += f'<p>已確認 {money(p["verified_amount"])} · {e(p["bank_ref"])} · {store.taipei_time(p["verified_at"])}</p>'

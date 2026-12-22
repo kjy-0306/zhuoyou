@@ -349,6 +349,10 @@ class Handler(BaseHTTPRequestHandler):
                 store.cancel(db, identifier, now, admin=True, reason=values.get("reason", ""))
             elif post and len(parts) == 4 and parts[2] == "refund":
                 store.record_refund(db, identifier, parts[3], values, now)
+            elif post and len(parts) == 4 and parts[2] == "exception":
+                store.record_payment_exception(db, identifier, parts[3], values, now)
+            elif post and len(parts) == 4 and parts[2] == "exception-refund":
+                store.record_exception_refund(db, identifier, parts[3], values, now)
             else:
                 return html(views.layout(views.alert("找不到管理頁面"), admin=True), 404)
             return redirect("/admin/booking/" + identifier)

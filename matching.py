@@ -81,7 +81,7 @@ def public_members(db, group_id):
 
 
 def member_by_token(db, group_id, token):
-    member = db.execute("SELECT nickname,people,role,active FROM match_members WHERE group_id=? AND token_hash=?",
+    member = db.execute("SELECT token_hash,nickname,people,role,active FROM match_members WHERE group_id=? AND token_hash=?",
                         (group_id, token_hash(token))).fetchone()
     if not member:
         raise ValueError("管理連結無效，請使用所保存的揪團連結")
@@ -141,3 +141,49 @@ def reserve_group(db, values, now):
     identifier = store.reserve(db, values, now)
     db.execute("UPDATE match_groups SET booking_id=? WHERE id=?", (identifier, group_id))
     return identifier
+
+
+def allocate_group_tickets(db, group):
+    members = db.execute("""SELECT token_hash,people FROM match_members WHERE group_id=? AND active=1
+        ORDER BY role='host' DESC,joined,token_hash""", (group["id"],)).fetchall()
+    existing = db.execute("""SELECT count(*) FROM match_ticket_allocations a JOIN match_members m
+        ON m.token_hash=a.member_token_hash WHERE m.group_id=?""", (group["id"],)).fetchone()[0]
+    if existing:
+        return existing == group["target"]
+    pins = db.execute("SELECT pin FROM admission WHERE booking_id=? ORDER BY rowid LIMIT ?",
+                      (group["booking_id"], group["target"])).fetchall()
+    if len(pins) != group["target"] or sum(member["people"] for member in members) != group["target"]:
+        return False
+    offset = 0
+    for member in members:
+        member_pins = pins[offset:offset + member["people"]]
+        db.executemany("INSERT INTO match_ticket_allocations(member_token_hash,pin) VALUES (?,?)",
+                       ((member["token_hash"], row["pin"]) for row in member_pins))
+        offset += member["people"]
+    return True
+
+
+def member_admission(db, group, member, now):
+    if not group["booking_id"] or not member["active"]:
+        return None, "揪團尚無可使用的入場資訊。", [], False
+    booking = store.get_booking(db, group["booking_id"])
+    code, message = store.access_code(db, booking, now)
+    if not code:
+        return None, message, [], False
+    if not allocate_group_tickets(db, group):
+        return None, "揪團票券待店方確認，請聯絡客服。", [], False
+    tickets = db.execute("""SELECT a.pin,a.used FROM admission a JOIN match_ticket_allocations t ON t.pin=a.pin
+        WHERE t.member_token_hash=? AND a.booking_id=? ORDER BY a.rowid""",
+        (member["token_hash"], booking["id"])).fetchall()
+    if len(tickets) != member["people"]:
+        return None, "揪團票券待店方確認，請聯絡客服。", [], False
+    return code, message, tickets, now >= booking["starts"]
+
+
+def check_in_member(db, group_id, token, pin, now):
+    group = get_group(db, group_id)
+    member = member_by_token(db, group_id, token)
+    code, _, tickets, can_check_in = member_admission(db, group, member, now)
+    if not code or not can_check_in or not any(ticket["pin"] == pin for ticket in tickets):
+        raise ValueError("此報到憑證不屬於你的有效揪團報到名額")
+    store.check_in_ticket(db, group["booking_id"], pin, now)

@@ -209,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("兩次密碼不一致")
                 store.create_admin(db, password)
                 return self.admin_session(db, password, now)
-            return html(views.admin_login(setup=True))
+            return html(views.admin_login(setup=True, minimum=store.admin_password_minimum(db)))
         if not session:
             if post and parts == ["login"]:
                 rate_limit("admin_login", self.client_address[0], now, 8, 300)
@@ -224,6 +224,15 @@ class Handler(BaseHTTPRequestHandler):
         if post and parts == ["logout"]:
             db.execute("DELETE FROM admin_sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
             return redirect("/admin", "zhuoyou_admin=; Path=/admin; Max-Age=0; HttpOnly; SameSite=Strict")
+        if parts == ["password"]:
+            if post:
+                rate_limit("admin_password", self.client_address[0], now, 8, 300)
+                password = values.get("password", "")
+                if password != values.get("confirm", ""):
+                    raise ValueError("兩次新密碼不一致")
+                store.change_admin_password(db, values.get("current_password", ""), password)
+                return redirect("/admin", "zhuoyou_admin=; Path=/admin; Max-Age=0; HttpOnly; SameSite=Strict")
+            return html(views.admin_password(csrf, store.admin_password_minimum(db)))
         if not post and not parts:
             return html(views.admin_dashboard(db, csrf, now, values.get("filter", "all")))
         if parts == ["settings"]:

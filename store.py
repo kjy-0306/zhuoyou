@@ -104,7 +104,11 @@ def setup(database):
             id INTEGER PRIMARY KEY, booking_id TEXT, event TEXT NOT NULL,
             at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '')""")
         db.execute("""CREATE TABLE IF NOT EXISTS admin (
-            id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT, password_hash TEXT)""")
+            id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT, password_hash TEXT,
+            live_ready INTEGER NOT NULL DEFAULT 1)""")
+        if "live_ready" not in {row[1] for row in db.execute("PRAGMA table_info(admin)")}:
+            # Previously created administrator passwords required at least 12 characters.
+            db.execute("ALTER TABLE admin ADD COLUMN live_ready INTEGER NOT NULL DEFAULT 1")
         db.execute("""CREATE TABLE IF NOT EXISTS admin_sessions (
             token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires INTEGER NOT NULL)""")
 
@@ -131,6 +135,9 @@ def save_settings(db, values):
     if new["mode"] not in ("test", "live"):
         raise ValueError("請選擇有效的營運模式")
     if new["mode"] == "live":
+        admin = db.execute("SELECT live_ready FROM admin WHERE id=1").fetchone()
+        if admin and not admin["live_ready"]:
+            raise ValueError("啟用正式匯款前，請先將管理密碼變更為至少 12 個字元")
         if not new["bank_name"] or not new["bank_holder"] or not re.fullmatch(r"\d{3}", new["bank_code"]) or not re.fullmatch(r"\d{8,20}", new["bank_account"]):
             raise ValueError("啟用正式匯款前，請完整填寫銀行名稱、三位代碼、戶名與帳號")
     if any(len(value) > 2000 for value in new.values()):
@@ -429,13 +436,34 @@ def admin_exists(db):
     return db.execute("SELECT 1 FROM admin").fetchone() is not None
 
 
+def admin_password_minimum(db):
+    return 12 if settings(db)["mode"] == "live" else 6
+
+
+def validate_admin_password(db, password):
+    minimum = admin_password_minimum(db)
+    if not minimum <= len(password) <= 200:
+        raise ValueError(f"請設定至少 {minimum} 個字元的管理密碼（最多 200 個字元）")
+
+
 def create_admin(db, password):
     if admin_exists(db):
         raise ValueError("管理員已設定")
-    if not 12 <= len(password) <= 200:
-        raise ValueError("請設定至少 12 個字元的管理密碼")
+    validate_admin_password(db, password)
     salt = secrets.token_hex(16)
-    db.execute("INSERT INTO admin VALUES(1,?,?)", (salt, password_hash(password, salt)))
+    db.execute("INSERT INTO admin(id,salt,password_hash,live_ready) VALUES(1,?,?,?)",
+               (salt, password_hash(password, salt), int(len(password) >= 12)))
+
+
+def change_admin_password(db, current, password):
+    row = db.execute("SELECT salt,password_hash FROM admin WHERE id=1").fetchone()
+    if not row or len(current) > 200 or not hmac.compare_digest(row["password_hash"], password_hash(current, row["salt"])):
+        raise ValueError("目前的管理密碼錯誤")
+    validate_admin_password(db, password)
+    salt = secrets.token_hex(16)
+    db.execute("UPDATE admin SET salt=?,password_hash=?,live_ready=? WHERE id=1",
+               (salt, password_hash(password, salt), int(len(password) >= 12)))
+    db.execute("DELETE FROM admin_sessions")
 
 
 def login(db, password, now):

@@ -84,6 +84,11 @@ class AdminDashboardTests(unittest.TestCase):
             paid = views.admin_dashboard(db, "test-token", arrival, selected="paid", mode="test")
             self.assertIn(test_paid["order_no"], paid)
             self.assertNotIn(test_checkout["order_no"], paid)
+            db.execute("UPDATE payments SET status='exception' WHERE booking_id=?", (test_review["id"],))
+            exception = views.admin_dashboard(db, "test-token", arrival, selected="exception", mode="test")
+            self.assertIn(test_review["order_no"], exception)
+            self.assertIn("款項待處理", exception)
+            self.assertNotIn(live_review["order_no"], exception)
 
     def test_order_search_and_pagination_preserve_mode_and_date_filters(self):
         with store.transaction(self.database) as db:

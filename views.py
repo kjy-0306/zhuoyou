@@ -256,10 +256,11 @@ def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="",
     cfg = store.settings(db)
     mode_labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
     mode = mode if mode in mode_labels else cfg["mode"]
-    filters = {"all": "全部", "review": "待核對", "paid": "有效已付款", "mismatch": "人數異常",
+    filters = {"all": "全部", "review": "待核對", "exception": "付款異常", "paid": "有效已付款", "mismatch": "人數異常",
                "expired": "匯款逾期", "cancelled": "已取消"}
     selected = selected if selected in filters else "all"
     review_sql = "EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='review')"
+    exception_sql = "EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='exception')"
     paid_sql = "b.mode!='legacy' AND b.state='paid' AND b.ends>? AND COALESCE(b.checked_out,0)=0"
     mismatch_sql = "b.mode!='legacy' AND b.state='paid' AND (b.observed_guests!=b.guests OR b.reported_guests!=b.guests)"
     booking_counts = db.execute(f"""SELECT
@@ -279,7 +280,7 @@ def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="",
         raise ValueError("搜尋內容最多 100 個字元")
     condition = ["b.mode=?"]
     parameters = [mode]
-    status_conditions = {"review": review_sql, "paid": paid_sql, "mismatch": mismatch_sql,
+    status_conditions = {"review": review_sql, "exception": exception_sql, "paid": paid_sql, "mismatch": mismatch_sql,
                          "expired": "b.state='held' AND b.expires<=?", "cancelled": "b.state='cancelled'"}
     if selected in status_conditions:
         condition.append(status_conditions[selected])
@@ -302,7 +303,7 @@ def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="",
         current_page = min(last_page, max(1, int(page)))
     except (TypeError, ValueError):
         current_page = 1
-    rows = db.execute(f"""SELECT b.*, {review_sql} AS has_review FROM bookings b WHERE {where}
+    rows = db.execute(f"""SELECT b.*, {review_sql} AS has_review, {exception_sql} AS has_exception FROM bookings b WHERE {where}
         ORDER BY b.created DESC,b.starts DESC,b.id DESC LIMIT ? OFFSET ?""",
         (*parameters, page_size, (current_page - 1) * page_size)).fetchall()
 
@@ -326,7 +327,7 @@ def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="",
         actual = "—" if row["observed_guests"] is None else str(row["observed_guests"])
         paid_guests = row["guests"] if row["state"] == "paid" and row["mode"] != "legacy" else 0
         mode_label = {"test": "測試", "live": "正式", "legacy": "舊版"}[row["mode"]]
-        items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["has_review"] and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
+        items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["has_review"] and row["state"]!="review" else ""}{badge("款項待處理", "amber") if row["has_exception"] else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
     return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
     <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
     {mode_notice(cfg["mode"])}<div class="section-title compact"><h2>目前檢視：{mode_labels[mode]}</h2><div class="tabs" role="group" aria-label="訂單資料模式">{mode_tabs}</div></div>

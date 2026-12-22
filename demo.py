@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
@@ -300,7 +301,7 @@ if __name__ == "__main__":
     parser.add_argument("--open", action="store_true", help="開啟瀏覽器")
     parser.add_argument("--port", type=int, default=8000, help="本機連接埠（0 代表自動選擇）")
     parser.add_argument("--database", type=Path, help="指定 SQLite 資料庫路徑")
-    args = parser.parse_args()
+    args = parser.parse_args(sys.argv[1:])
     if not 0 <= args.port <= 65535:
         parser.error("連接埠須介於 0 與 65535")
     run_server(open_browser=args.open, port=args.port, database=args.database)

@@ -378,9 +378,11 @@ def order_version(db, booking, now):
     code, note = access_code(db, booking, now)
     revisions = [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
                  for p in payments(db, booking["id"])]
+    checked_in = db.execute("SELECT count(*) FROM admission WHERE booking_id=? AND used=1",
+                            (booking["id"],)).fetchone()[0]
     state = (booking["state"], booking["expires"] <= now, booking["ends"] <= now,
              booking["guests"], booking["amount"], booking["reported_guests"],
-             booking["observed_guests"], booking["checked_out"], code, note, revisions)
+             booking["observed_guests"], booking["checked_out"], checked_in, code, note, revisions)
     return hashlib.sha256(repr(state).encode()).hexdigest()
 
 

@@ -245,24 +245,37 @@ def admin_login(setup=False, message=""):
     <button class="btn primary full">{'建立管理帳號' if setup else '登入管理後台'} →</button></form></div></section>""", title)
 
 
-def admin_dashboard(db, token, now, selected="all"):
+def dashboard_tab(href, label, selected):
+    active = ' class="selected" aria-current="page"' if selected else ""
+    return f'<a href="{e(href)}"{active}>{e(label)}</a>'
+
+
+def admin_dashboard(db, token, now, selected="all", mode=None):
     cfg = store.settings(db)
-    rows = db.execute("SELECT * FROM bookings ORDER BY created DESC,starts DESC").fetchall()
+    mode_labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
+    mode = mode if mode in mode_labels else cfg["mode"]
+    filters = {"all": "全部", "review": "待核對", "mismatch": "人數異常"}
+    selected = selected if selected in filters else "all"
+    rows = db.execute("SELECT * FROM bookings WHERE mode=? ORDER BY created DESC,starts DESC", (mode,)).fetchall()
+    review_rows = db.execute("""SELECT p.booking_id FROM payments p JOIN bookings b ON b.id=p.booking_id
+        WHERE p.status='review' AND b.mode=?""", (mode,)).fetchall()
+    reviews = {row["booking_id"] for row in review_rows}
+    mismatched = {row["id"] for row in rows if mode != "legacy" and row["state"] == "paid" and
+                  any(count is not None and count != row["guests"] for count in (row["observed_guests"], row["reported_guests"]))}
     counters = {
-        "review": sum(row["state"] == "review" for row in rows if row["mode"] != "legacy"),
-        "paid": sum(row["state"] == "paid" and row["ends"] > now for row in rows if row["mode"] != "legacy"),
-        "mismatch": sum(any(count is not None and count != row["guests"] for count in (row["observed_guests"], row["reported_guests"])) for row in rows if row["state"] == "paid"),
+        "review": len(review_rows),
+        "paid": sum(row["state"] == "paid" and row["ends"] > now and not row["checked_out"] for row in rows if mode != "legacy"),
+        "mismatch": len(mismatched),
     }
-    # Additional payment reviews on already confirmed orders are included.
-    counters["review"] = db.execute("SELECT count(*) FROM payments WHERE status='review'").fetchone()[0]
     total = db.execute("""SELECT COALESCE(sum(p.verified_amount),0) FROM payments p JOIN bookings b ON b.id=p.booking_id
-         WHERE p.status='confirmed' AND b.mode=?""", (cfg["mode"],)).fetchone()[0]
-    reviews = {r[0] for r in db.execute("SELECT DISTINCT booking_id FROM payments WHERE status='review'")}
+         WHERE p.status='confirmed' AND b.mode=?""", (mode,)).fetchone()[0]
+    mode_tabs = "".join(dashboard_tab(f"/admin?mode={key}", label, key == mode) for key, label in mode_labels.items())
+    status_tabs = "".join(dashboard_tab(f"/admin?mode={mode}&filter={key}", label, key == selected) for key, label in filters.items())
     items = ""
     for row in rows:
         if selected == "review" and row["id"] not in reviews:
             continue
-        if selected == "mismatch" and (row["state"] != "paid" or not any(count is not None and count != row["guests"] for count in (row["observed_guests"],row["reported_guests"]))):
+        if selected == "mismatch" and row["id"] not in mismatched:
             continue
         title, tone = status(row, now)
         actual = "—" if row["observed_guests"] is None else str(row["observed_guests"])
@@ -271,8 +284,9 @@ def admin_dashboard(db, token, now, selected="all"):
         items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["id"] in reviews and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
     return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
     <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
-    {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
-      <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
+    {mode_notice(cfg["mode"])}<div class="section-title compact"><h2>目前檢視：{mode_labels[mode]}</h2><div class="tabs" role="group" aria-label="訂單資料模式">{mode_tabs}</div></div>
+    <div class="stats"><a class="stat" href="/admin?mode={mode}&amp;filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?mode={mode}&amp;filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
+      <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs" role="group" aria-label="訂單狀態">{status_tabs}</div></div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
       <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
 

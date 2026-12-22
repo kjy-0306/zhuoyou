@@ -71,7 +71,7 @@ def parse_account(value):
 def labeled_values(lines, labels, parser):
     values = set()
     uncertain = False
-    pattern = re.compile(r"^(?:" + "|".join(labels) + r")\s*:?\s*(.*)$")
+    pattern = re.compile(r"^(?:" + "|".join(labels) + r")\s*(?:\((?:新臺幣|新台幣|NTD|TWD|元)\))?\s*:?\s*(.*)$")
     for index, line in enumerate(lines):
         match = pattern.fullmatch(line)
         if not match:
@@ -94,8 +94,9 @@ def masked(account):
 def compare_receipt(lines, expected_amount, reported_amount, last_five, bank_account):
     lines = [normalize(line) for line in lines if line.strip()]
     amount = labeled_values(lines, ("轉帳金額", "交易金額", "匯款金額", "轉出金額", "金額"), parse_amount)
-    receiver = labeled_values(lines, ("轉入帳號", "收款帳號", "匯入帳號", "入款帳號", "轉入帳戶", "收款帳戶"), parse_account)
-    sender = labeled_values(lines, ("轉出帳號", "扣款帳號", "付款帳號", "匯款帳號", "轉出帳戶"), parse_account)
+    receiver = labeled_values(lines, ("轉入帳號", "收款帳號", "匯入帳號", "入款帳號", "轉入帳戶", "收款帳戶",
+                                      "轉入銀行帳號", "收款銀行帳號", "收款人帳號"), parse_account)
+    sender = labeled_values(lines, ("轉出帳號", "扣款帳號", "付款帳號", "匯款帳號", "轉出帳戶", "轉出銀行帳號"), parse_account)
     comparison = []
     if amount is None:
         comparison.append(("交易金額", "unknown", "未能唯一辨識交易金額，請查看原圖。"))

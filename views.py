@@ -414,6 +414,8 @@ def admin_booking(db, booking, token, now):
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
             if p["status"] == "review":
+                if p["reported_amount"] != p["amount"]:
+                    card += alert("顧客回報金額與應收金額不同，請核對實際入帳。", "error")
                 card += f'<form method="post" action="{base}/receipt-review/{p["id"]}" class="stack">{csrf(token)}<button class="btn outline">辨識匯款截圖</button></form>'
         if p["status"] == "review":
             approve_label = "確認已收款（預約已結束）" if booking["checked_out"] or booking["ends"] <= now else "確認入帳並增加入場權限"

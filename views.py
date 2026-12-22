@@ -270,11 +270,49 @@ def admin_dashboard(db, token, now, selected="all"):
         mode_label = {"test": "測試", "live": "正式", "legacy": "舊版"}[row["mode"]]
         items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["id"] in reviews and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
     return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
-    <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
+    <div class="inline-form"><a class="btn outline" href="/admin/schedule">桌位時段</a><form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div></div>
     {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
       <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
       <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
+
+
+def admin_schedule(db, now, day=None, mode=None):
+    labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
+    mode = mode if mode in labels else store.settings(db)["mode"]
+    day = day or store.taipei_time(now, "%Y-%m-%d")
+    try:
+        day_start = store.parse_time(day + "T00:00")
+        previous = store.taipei_time(day_start - 86400, "%Y-%m-%d")
+        following = store.taipei_time(day_start + 86400, "%Y-%m-%d")
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError("請選擇有效日期") from exc
+    date = store.taipei_time(day_start, "%Y-%m-%d")
+    rows = store.daily_reservations(db, day_start, mode, now)
+    options = "".join(f'<option value="{key}" {"selected" if key == mode else ""}>{label}</option>' for key, label in labels.items())
+    tables = {desk: [] for desk in store.TABLES}
+    for row in rows:
+        tables.setdefault(row["desk"], []).append(row)
+    cards = ""
+    for desk, bookings in tables.items():
+        capacity = f'{store.TABLES[desk]} 人桌' if desk in store.TABLES else "舊版桌位"
+        blocks = ""
+        for row in bookings:
+            label, tone = status(row, now)
+            start = store.taipei_time(row["starts"], "%m/%d %H:%M")
+            end = store.taipei_time(row["ends"], "%m/%d %H:%M")
+            blocks += f'''<div class="payment-card"><div class="payment-head"><strong>{start} — {end}</strong>{badge(label, tone)}</div>
+              <p>{row["guests"]} 位 · {e(row["customer_name"] or "舊版訂單")} · {e(row["order_no"] or "—")}</p>
+              <a class="btn outline mini" href="/admin/booking/{row["id"]}">查看訂單 →</a></div>'''
+        cards += f'''<section class="panel"><div class="payment-head"><h2>第 {desk} 桌</h2><span class="caption">{capacity} · {len(bookings)} 筆</span></div>
+          {blocks or '<p class="caption">此日無預約時段</p>'}</section>'''
+    return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>每日桌位時段</h1>
+      <p>{store.taipei_time(day_start, "%Y/%m/%d")} · {labels[mode]} · {len(rows)} 筆預約</p></div><a class="btn outline" href="/admin">返回營運總覽</a></div>
+      {mode_notice(mode)}<section class="panel"><form method="get" action="/admin/schedule" class="inline-form">
+      {field("日期", "day", date, "date", "required")}<label class="field"><span>訂單模式</span><select name="mode">{options}</select></label>
+      <button class="btn primary">查看</button></form><div class="tabs"><a href="/admin/schedule?day={previous}&amp;mode={mode}">← 前一日</a>
+      <a href="/admin/schedule?day={store.taipei_time(now, "%Y-%m-%d")}&amp;mode={mode}">今天</a><a href="/admin/schedule?day={following}&amp;mode={mode}">下一日 →</a></div></section>
+      <div class="info-grid">{cards}</div></section>''', "每日桌位時段", True)
 
 
 def admin_settings(cfg, token):

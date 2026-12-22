@@ -231,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
                 store.save_settings(db, values)
                 return redirect("/admin/settings")
             return html(views.admin_settings(store.settings(db), csrf))
+        if not post and parts == ["schedule"]:
+            return html(views.admin_schedule(db, now, values.get("day"), values.get("mode")))
         if parts == ["codes"]:
             if post:
                 store.set_daily_code(db, values.get("day", ""), values.get("mode", ""), values.get("code", "").strip())

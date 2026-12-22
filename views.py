@@ -413,6 +413,8 @@ def admin_booking(db, booking, token, now):
         card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消"}[p["status"]],"amber")}</div>'
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
+            if p["status"] == "review":
+                card += f'<form method="post" action="{base}/receipt-review/{p["id"]}" class="stack">{csrf(token)}<button class="btn outline">辨識匯款截圖</button></form>'
         if p["status"] == "review":
             approve_label = "確認已收款（預約已結束）" if booking["checked_out"] or booking["ends"] <= now else "確認入帳並增加入場權限"
             card += f"""<div class="divider"></div>{alert("請開啟銀行實際入帳紀錄，核對付款和金額。截圖僅供查核。", "test")}
@@ -442,3 +444,17 @@ def admin_booking(db, booking, token, now):
     <div class="stack"><section class="panel"><h3>預約資訊</h3><dl class="summary-list"><div><dt>聯絡人</dt><dd>{e(booking["customer_name"])}</dd></div><div><dt>手機</dt><dd>{e(booking["phone"])}</dd></div><div><dt>LINE</dt><dd>{e(booking["contact"]) or "—"}</dd></div><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約</dt><dd>{store.taipei_time(booking["starts"])} 至 {store.taipei_time(booking["ends"])}</dd></div><div><dt>備註</dt><dd>{e(booking["notes"]) or "—"}</dd></div></dl><a class="btn outline" href="/booking/{identifier}">顧客訂單頁 →</a></section>
     <section class="panel"><h3>實到人數查核</h3><div class="attendance-stats"><div><span>已付人數</span><strong>{booking["guests"] if booking["state"]=="paid" and booking["mode"]!="legacy" else 0}</strong></div><div><span>顧客回報</span><strong>{booking["reported_guests"] if booking["reported_guests"] is not None else "—"}</strong></div><div><span>店方查核</span><strong>{actual if actual is not None else "—"}</strong></div></div>
     {alert("人數不一致，請聯絡顧客確認並補收應付費用。", "error") if mismatch else ""}<p class="caption">目前使用人工查核。後續可將監視器計數結果接入此紀錄。</p>{attendance_form}</section></div></div></section>""", "訂單管理", True)
+
+
+def receipt_review(receipt, lines, comparisons, error=""):
+    status_labels = {"match": ("文字相符", "green"), "mismatch": ("文字不符", "amber"),
+                     "unknown": ("需人工確認", "neutral")}
+    results = "".join(f'<section class="panel"><div class="payment-head"><h3>{e(label)}</h3>{badge(*status_labels[state])}</div><p>{e(detail)}</p></section>'
+                      for label, state, detail in comparisons)
+    recognized_text = "\n".join(lines)
+    text = f'<details class="panel"><summary>查看辨識文字</summary><p class="preline">{e(recognized_text)}</p></details>' if lines else ""
+    return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>匯款截圖輔助核對</h1>
+      <p>本筆付款 {receipt.guests} 位 · 應收 {money(receipt.expected_amount)}</p></div>
+      <a class="btn outline" href="/admin/booking/{e(receipt.booking_id)}">返回訂單核對</a></div>
+      {alert("本機文字辨識僅協助比對截圖，實際入帳、交易對象與交易識別碼仍須由店方開啟銀行明細確認。", "test")}
+      {alert(error, "error") if error else ""}<div class="info-grid">{results}</div>{text}</section>''', "匯款截圖輔助核對", True)

@@ -23,6 +23,7 @@ import webbrowser
 import matching
 import match_views
 import store
+import receipt_ocr
 import views
 import payment_simulator
 
@@ -142,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.admin_route(db, parts[1:], post, values, now)
                 else:
                     result = self.customer_route(db, parts, post, values, proof, now)
+            if isinstance(result, receipt_ocr.ReceiptReview):
+                result = self.review_receipt(result)
             self.send(result)
         except (ValueError, KeyError, UnicodeError) as exc:
             message = str(exc) if not isinstance(exc, KeyError) else "缺少必要資料"
@@ -305,6 +308,14 @@ class Handler(BaseHTTPRequestHandler):
             booking = store.get_booking(db, identifier)
             if not post and len(parts) == 2:
                 return html(views.admin_booking(db, booking, csrf, now))
+            if post and len(parts) == 4 and parts[2] == "receipt-review":
+                rate_limit("receipt-review", self.client_address[0], now, 10, 600)
+                payment = store.get_payment(db, identifier, parts[3])
+                if payment["status"] != "review" or not payment["proof"]:
+                    raise ValueError("僅能辨識待核對的匯款截圖")
+                return receipt_ocr.ReceiptReview(identifier, payment["proof"], payment["proof_type"],
+                    payment["amount"], payment["guests"], payment["reported_amount"], payment["last_five"],
+                    booking["bank_account"] if booking["mode"] == "live" else "")
             if not post and len(parts) == 4 and parts[2] == "proof":
                 payment = store.get_payment(db, identifier, parts[3])
                 if not payment["proof"] or payment["proof_type"] not in ("image/png", "image/jpeg", "image/webp"):
@@ -328,6 +339,17 @@ class Handler(BaseHTTPRequestHandler):
                 return html(views.layout(views.alert("找不到管理頁面"), admin=True), 404)
             return redirect("/admin/booking/" + identifier)
         return html(views.layout(views.alert("找不到管理頁面"), admin=True), 404)
+
+    @staticmethod
+    def review_receipt(receipt):
+        # The uploaded image is processed after the authenticated database transaction closes.
+        try:
+            lines = receipt_ocr.recognize(receipt.proof, receipt.proof_type)
+            comparisons = receipt_ocr.compare_receipt(lines, receipt.expected_amount,
+                receipt.reported_amount, receipt.last_five, receipt.bank_account)
+            return html(views.receipt_review(receipt, lines, comparisons))
+        except ValueError as exc:
+            return html(views.receipt_review(receipt, [], [], str(exc)))
 
     @staticmethod
     def admin_session(db, password, now):

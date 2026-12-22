@@ -44,7 +44,7 @@ class ReceiptOcrTests(unittest.TestCase):
         with store.transaction(database) as db:
             identifier = store.reserve(db, reservation_form(now), now)
             payment = store.payments(db, identifier)[0]["id"]
-            store.report_transfer(db, identifier, payment, report_form(now), PROOF, now)
+            store.report_transfer(db, identifier, payment, report_form(now, 150), PROOF, now)
             store.create_admin(db, "synthetic-test-password")
         patcher = patch.object(demo, "DATABASE", database)
         patcher.start()
@@ -77,6 +77,7 @@ class ReceiptOcrTests(unittest.TestCase):
         with owner.open(admin_url, timeout=5) as page:
             body = page.read().decode()
             self.assertIn("辨識匯款截圖", body)
+            self.assertIn("顧客回報金額與應收金額不同", body)
             csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
         with self.assertRaises(HTTPError) as invalid_csrf:
             owner.open(review_url, data=b"", timeout=5)
@@ -84,6 +85,7 @@ class ReceiptOcrTests(unittest.TestCase):
         with owner.open(review_url, data=urlencode({"csrf": csrf}).encode(), timeout=15) as page:
             body = page.read().decode()
             self.assertIn("文字相符", body)
+            self.assertIn("文字不符", body)
             self.assertIn("SYNTHETIC OCR TEXT", body)
             self.assertIn("實際入帳", body)
         with store.transaction(database) as db:

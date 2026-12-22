@@ -1,10 +1,10 @@
 # 桌由共同開發
 
-高嘉遠與 AllenZhuang 共同維護桌由的私人 GitHub 儲存庫 [kjy-0306/zhuoyou](https://github.com/kjy-0306/zhuoyou)。日常程式開發記錄在 GitHub，營運規劃與設計決策見 [專案備忘錄](PROJECT_MEMO.md)。
+kjy-0306 與 AllenZhuang 共同維護桌由的公開 GitHub 儲存庫 [kjy-0306/zhuoyou](https://github.com/kjy-0306/zhuoyou)。日常程式開發記錄在 GitHub，營運規劃與設計決策見 [專案備忘錄](PROJECT_MEMO.md)。
 
 ## 本機開發
 
-接受 GitHub 協作邀請後，第一次取得專案：
+第一次取得公開專案（接受協作邀請後即可共同提交改動）：
 
 ```bash
 git clone https://github.com/kjy-0306/zhuoyou.git

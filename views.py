@@ -318,8 +318,9 @@ def admin_booking(db, booking, token, now):
         card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消"}[p["status"]],"amber")}</div>'
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
+            if p["status"] == "review":
+                card += f'<form method="post" action="{base}/receipt-review/{p["id"]}" class="stack">{csrf(token)}<button class="btn outline">辨識匯款截圖</button></form>'
         if p["status"] == "review":
-            card += f'<form method="post" action="{base}/receipt-review/{p["id"]}" class="stack">{csrf(token)}<button class="btn outline">辨識匯款截圖</button></form>'
             card += f"""<div class="divider"></div>{alert("請開啟銀行實際入帳紀錄，核對付款和金額。截圖僅供查核。", "test")}
             <form method="post" action="{base}/approve/{p["id"]}" class="stack">{csrf(token)}
             <div class="form-grid">{field("實際入帳金額","verified_amount",p["amount"],"number",'required min="1"')}{field("銀行交易識別碼（唯一）","bank_ref","","text",'required maxlength="100" placeholder="銀行明細交易序號"')}</div>

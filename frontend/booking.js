@@ -28,6 +28,17 @@ if (reservation) {
     date.min = today.year + "-" + today.month + "-" + today.day;
     date.value = nextSlot.year + "-" + nextSlot.month + "-" + nextSlot.day;
     time.value = nextSlot.hour + ":" + nextSlot.minute;
+    if (reservation.dataset.matchGuests) {
+        guests.value = reservation.dataset.matchGuests;
+        guests.readOnly = true;
+        document.getElementById("minus").disabled = true;
+        document.getElementById("plus").disabled = true;
+        if (reservation.dataset.matchStart) {
+            [date.value, time.value] = reservation.dataset.matchStart.split("T");
+            date.readOnly = true;
+            time.readOnly = true;
+        }
+    }
 
     function updateSummary() {
         const startTime = new Date(date.value + "T" + time.value + ":00+08:00");

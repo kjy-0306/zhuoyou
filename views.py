@@ -16,6 +16,8 @@ def layout(content, title="一起開桌", admin=False):
     brand = '<a class="brand" href="/"><span class="brand-mark">桌</span><span>桌由<small>ZHUOYOU</small></span></a>'
     navigation = ('<a href="/admin">營運總覽</a><a href="/admin/settings">營運設定</a><a href="/admin/codes">每日密碼</a><a href="/">顧客網站</a>'
                   if admin else '<a href="/#booking">預約桌位</a><a href="/info">收費與店內資訊</a><a href="/lookup">查詢預約</a><a class="nav-cta" href="/#booking">立即開桌 <span>↗</span></a>')
+    if not admin:
+        navigation = '<a href="/match">找玩家</a>' + navigation
     return f"""<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{e(title)}｜桌由 ZHUOYOU</title>
@@ -46,8 +48,12 @@ def csrf(token):
     return f'<input type="hidden" name="csrf" value="{e(token)}">'
 
 
-def home(cfg):
+def home(cfg, match=None):
     rate = int(cfg["rate"])
+    guests = match["guests"] if match else 2
+    match_attrs = f' data-match-start="{e(match["starts"])}" data-match-guests="{guests}"' if match else ""
+    match_fields = f'<input type="hidden" name="match_id" value="{e(match["id"])}"><input type="hidden" name="match_token" value="{e(match["token"])}">' if match else ""
+    match_notice = alert(f'正在為「{match["game"]}」已湊齊的 {guests} 位玩家預約桌位。請確認時間、桌位和金額。') if match else ""
     hours = "".join(f'<option value="{number}" {"selected" if number == 2 else ""}>{number} 小時</option>' for number in range(1, int(cfg["max_hours"]) + 1))
     tables = ""
     for table, capacity in store.TABLES.items():
@@ -61,7 +67,7 @@ def home(cfg):
     <div class="hero-copy"><div class="pill"><span class="status-dot"></span> 新竹 · 24 小時自助桌遊空間</div>
     <h1>好朋友，<br>好時光<span>。</span></h1>
     <p>找個時間，揪上朋友，自在開桌。從桌遊到麻將，一張桌子就是你們的相聚空間。</p>
-    <div class="hero-actions"><a class="btn primary" href="#booking">立即預約 <span>↗</span></a><a class="btn glass" href="/info">了解收費與入場</a></div>
+    <div class="hero-actions"><a class="btn primary" href="#booking">立即預約 <span>↗</span></a><a class="btn glass" href="/match">找玩家一起玩</a><a class="btn glass" href="/info">了解收費與入場</a></div>
     </div><aside class="hero-aside"><span>每人每小時</span><strong><small>NT$</small> {rate}</strong><span>8 張桌位 · 自由安排聚會</span></aside>
     </div><div class="photo-note">空間風格示意</div></section>
     <section class="shell process">
@@ -72,8 +78,8 @@ def home(cfg):
     <section class="shell booking-section" id="booking">
       {mode_notice(cfg["mode"])}
       <div class="section-title"><div><div class="kicker">RESERVATIONS</div><h2>預約你的桌位</h2></div><p>依人數計費，每筆預約一張桌，五人以上請分桌預約。</p></div>
-      <form id="reservation" method="post" action="/reserve" data-rate="{rate}" data-max-hours="{e(cfg["max_hours"])}">
-        <input type="hidden" name="quote" id="quote-value" value="">
+      {match_notice}<form id="reservation" method="post" action="/reserve" data-rate="{rate}" data-max-hours="{e(cfg["max_hours"])}"{match_attrs}>
+        <input type="hidden" name="quote" id="quote-value" value="">{match_fields}
         <div class="booking-layout"><div class="panel booking-panel">
           <div class="panel-title"><span class="step-index">1</span><div><h3>選擇日期與時段</h3><p>所有時間以台灣時間為準</p></div></div>
           <div class="form-grid date-fields">
@@ -81,7 +87,7 @@ def home(cfg):
             {field("開始時間", "time", "", "time", 'id="time" required')}
             <label class="field"><span>遊玩時數</span><select name="hours" id="hours">{hours}</select></label>
             <label class="field"><span>入場人數</span><div class="quantity"><button type="button" id="minus" aria-label="減少人數">−</button>
-            <input name="guests" id="guests" type="number" value="2" min="1" max="4" required><button type="button" id="plus" aria-label="增加人數">+</button></div></label>
+            <input name="guests" id="guests" type="number" value="{guests}" min="1" max="4" required><button type="button" id="plus" aria-label="增加人數">+</button></div></label>
           </div><input type="hidden" name="start" id="start">
           <div class="divider"></div><div class="panel-title"><span class="step-index">2</span><div><h3>選擇空桌</h3><p id="availability-note">依預約時段即時更新</p></div></div>
           <div class="table-grid">{tables}</div>
@@ -99,7 +105,7 @@ def home(cfg):
           <label class="checkbox"><input type="checkbox" name="agree" value="yes" required><span>我已閱讀並同意預約須知，並同意店方為預約、付款核對與入場管理使用所提供的資料。</span></label>
         </div><aside class="panel summary" aria-live="polite">
           <h3>預約摘要</h3><div class="summary-date"><span id="summary-date">請選擇日期</span><strong id="summary-time">—</strong></div>
-          <dl class="summary-list"><div><dt>桌位</dt><dd id="summary-desk">請選擇</dd></div><div><dt>入場人數</dt><dd id="summary-guests">2 位</dd></div><div><dt>遊玩時數</dt><dd id="summary-hours">2 小時</dd></div>
+          <dl class="summary-list"><div><dt>桌位</dt><dd id="summary-desk">請選擇</dd></div><div><dt>入場人數</dt><dd id="summary-guests">{guests} 位</dd></div><div><dt>遊玩時數</dt><dd id="summary-hours">2 小時</dd></div>
           <div><dt>每人每小時</dt><dd id="summary-rate">{money(rate)}</dd></div></dl><div class="total-box"><span>應付總金額</span><strong id="quote-amount">NT$ —</strong><small id="quote-breakdown">選擇時段以試算</small></div>
           <button class="btn primary full" type="submit" id="reserve-button" disabled>建立預約・取得匯款資訊 <span>→</span></button>
           <p class="caption">桌位保留最多 {e(cfg["hold_minutes"])} 分鐘。送出後可使用訂單編號和手機查詢。</p>

@@ -63,9 +63,10 @@ def match_list(db, now, kind=None):
     return layout(f'''<section class="shell inner-page"><div class="section-title"><div><h1>一起找玩家</h1>
     <p>一個人或兩個人也可以先找隊友，湊滿再由團主預約。</p></div><a class="btn outline" href="/#booking">直接預約</a></div>
     {mode_notice(cfg["mode"])}<section class="panel"><div class="section-title compact"><h2>正在招募的揪團</h2>
-    <div class="tabs" role="group" aria-label="揪團類型">{tabs}</div></div><div class="info-grid">{listing}</div></section>
+    <div class="tabs" role="group" aria-label="揪團類型">{tabs}</div></div><div id="match-list-live" class="info-grid" aria-live="polite">{listing}</div></section>
     <div class="info-grid">{create_form("now", now)}{create_form("scheduled", now)}</div>
-    <p class="caption">揪團期間先不保留桌位、也不收費。湊齊後由團主依實際人數建立預約並完成付款。</p></section>''', "找玩家")
+    <p class="caption">揪團期間先不保留桌位、也不收費。湊齊後由團主依實際人數建立預約並完成付款。</p></section>
+    <script src="/assets/matching.js" defer></script>''', "找玩家")
 
 
 def group_page(db, group, now, member=None, token=None):
@@ -74,15 +75,15 @@ def group_page(db, group, now, member=None, token=None):
     roster = "".join(f'<div class="ticket"><span>{e(row["nickname"])}{"（團主）" if row["role"] == "host" else ""}</span><strong>{row["people"]} 位</strong></div>' for row in members)
     left = group["target"] - group["headcount"]
     public_url = f'/match/{group["id"]}'
-    actions = ""
+    actions = '<section id="match-actions" hidden></section>'
     if member is None and matching.group_open(db, group, now) and left:
-        actions = f'''<section class="panel"><h2>加入這個揪團</h2><form method="post" action="{public_url}/join" class="stack">
+        actions = f'''<section id="match-actions" class="panel"><h2>加入這個揪團</h2><form method="post" action="{public_url}/join" class="stack" data-join-form>
           {field("公開暱稱", "nickname", "", "text", 'required maxlength="20"')}
           {field("想加入幾位", "people", 1, "number", f'required min="1" max="{left}"')}
           <button class="btn primary full">加入揪團</button><p class="caption">暱稱會公開顯示，加入後請保存自己的私人管理連結。</p></form></section>'''
     elif member is not None:
         manage_url = f'{public_url}/manage/{e(token)}'
-        actions = f'''<section class="panel"><h2>我的揪團管理</h2><p>{e(member["nickname"])} · {member["people"]} 位 · {"團主" if member["role"] == "host" else "參加者"}</p>
+        actions = f'''<section id="match-actions" class="panel"><h2>我的揪團管理</h2><p>{e(member["nickname"])} · {member["people"]} 位 · {"團主" if member["role"] == "host" else "參加者"}</p>
           {alert("請保存此私人管理頁面。邀請其他玩家時，請分享公開揪團頁面。")}
           <a class="btn outline full" href="{public_url}">開啟公開揪團頁</a>'''
         if not member["active"]:
@@ -96,7 +97,8 @@ def group_page(db, group, now, member=None, token=None):
         actions += "</section>"
     return layout(f'''<section class="shell inner-page"><div class="section-title"><div><h1>{e(group["game"])}</h1>
       <p>{e(group_time(group))}</p></div><a class="btn outline" href="/match">所有揪團</a></div>
-      {mode_notice(group["mode"])}<div class="info-grid"><section class="panel"><div class="payment-head"><h2>揪團資訊</h2>{badge(label, tone)}</div>
+      {mode_notice(group["mode"])}<div class="info-grid"><section id="match-summary" class="panel" aria-live="polite"><div class="payment-head"><h2>揪團資訊</h2>{badge(label, tone)}</div>
       <div class="attendance-stats"><div><span>已加入</span><strong>{group["headcount"]}</strong></div><div><span>目標人數</span><strong>{group["target"]}</strong></div></div>
       <p>{e(group["note"]) or "一起來玩！"}</p><h3>目前玩家</h3>{roster}
-      <p class="caption">桌位及費用以團主建立的預約訂單為準。</p></section>{actions}</div></section>''', "揪團資訊")
+      <p class="caption">桌位及費用以團主建立的預約訂單為準。</p></section>{actions}</div></section>
+      <script src="/assets/matching.js" defer></script>''', "揪團資訊")

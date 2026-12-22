@@ -1,10 +1,13 @@
+from datetime import datetime
 from http.cookiejar import CookieJar
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import re
 import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor, urlopen
 
@@ -64,6 +67,14 @@ class ScheduleTests(unittest.TestCase):
         patcher = patch.object(demo, "DATABASE", self.database)
         patcher.start()
         self.addCleanup(patcher.stop)
+        now = self.now
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromtimestamp(now, tz)
+        clock = patch.object(demo, "datetime", FixedClock)
+        clock.start()
+        self.addCleanup(clock.stop)
         server = ThreadingHTTPServer(("127.0.0.1", 0), demo.Handler)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -78,7 +89,55 @@ class ScheduleTests(unittest.TestCase):
         with owner.open(base+"/admin/login", data=urlencode({"password":"synthetic-test-password"}).encode(), timeout=5) as page:
             self.assertIn("桌位時段", page.read().decode())
         with owner.open(url, timeout=5) as page:
-            self.assertIn("Private reservation", page.read().decode())
+            body = page.read().decode()
+            self.assertIn("Private reservation", body)
+            csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
+        form = {"mode":"test", "desk":"2", "starts":"2026-12-24T01:00", "ends":"2026-12-24T02:00", "reason":"HTTP maintenance"}
+        with self.assertRaises(HTTPError) as invalid_csrf:
+            owner.open(base+"/admin/schedule", data=urlencode(form).encode(), timeout=5)
+        invalid_csrf.exception.close()
+        with owner.open(base+"/admin/schedule", data=urlencode(form | {"csrf":csrf}).encode(), timeout=5) as page:
+            body = page.read().decode()
+            self.assertIn("HTTP maintenance", body)
+            release = re.search(r'action="(/admin/schedule/release/[a-f0-9]+)"', body)[1]
+        with owner.open(base+release, data=urlencode({"csrf":csrf,"day":"2026-12-24"}).encode(), timeout=5) as page:
+            self.assertNotIn("HTTP maintenance", page.read().decode())
+
+    def test_table_blocks_prevent_conflicting_reservations_and_can_be_released(self):
+        with store.transaction(self.database) as db:
+            booked = self.booking(db, 1, "2026-12-23T23:00", "Existing reservation")
+            block_form = {"mode":"test", "desk":"1", "starts":"2026-12-23T23:00",
+                          "ends":"2026-12-24T00:30", "reason":"Synthetic maintenance"}
+            with self.assertRaises(ValueError):
+                store.create_table_block(db, block_form, self.now)
+            block_id = store.create_table_block(db, block_form | {"desk":"2"}, self.now)
+            with self.assertRaises(ValueError):
+                store.create_table_block(db, block_form | {"desk":"2"}, self.now)
+            start = store.parse_time(block_form["starts"])
+            end = store.parse_time(block_form["ends"])
+            tables = store.availability(db, store.settings(db), start, 2, 2, self.now)
+            self.assertEqual(tables[1]["reason"], "店方暫停開放")
+            self.assertFalse(tables[1]["available"])
+            self.assertTrue(store.availability(db, store.settings(db), end, 2, 2, self.now)[1]["available"])
+            with self.assertRaises(ValueError):
+                self.booking(db, 2, block_form["starts"], "Blocked reservation")
+            day_start = store.parse_time("2026-12-23T00:00")
+            self.assertEqual(len(store.daily_table_blocks(db, day_start, "test")), 1)
+            self.assertEqual(len(store.daily_table_blocks(db, day_start+86400, "test")), 1)
+            page = views.admin_schedule(db, self.now, "2026-12-24", "test", "synthetic-csrf")
+            self.assertIn("Synthetic maintenance", page)
+            self.assertIn(f"/admin/schedule/release/{block_id}", page)
+            store.save_settings(db, store.DEFAULTS | {"mode":"live", "bank_name":"Test bank", "bank_code":"999",
+                "bank_account":"000000000000", "bank_holder":"Test holder"})
+            self.assertEqual(store.daily_table_blocks(db, day_start, "live"), [])
+            self.assertTrue(store.availability(db, store.settings(db), start, 2, 2, self.now)[1]["available"])
+            with self.assertRaises(ValueError):
+                store.release_table_block(db, block_id, self.now)
+            store.save_settings(db, store.DEFAULTS)
+            store.release_table_block(db, block_id, self.now)
+            self.assertTrue(store.availability(db, store.settings(db), start, 2, 2, self.now)[1]["available"])
+            self.assertEqual(store.daily_table_blocks(db, day_start, "test"), [])
+            self.assertEqual(store.get_booking(db, booked)["state"], "held")
 
 
 if __name__ == "__main__":

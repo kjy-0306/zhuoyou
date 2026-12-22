@@ -335,8 +335,8 @@ def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="",
       <form method="get" action="/admin" class="inline-form order-search"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="filter" value="{selected}">
       {field("搜尋訂單", "q", query, "search", 'maxlength="100" placeholder="訂單編號、姓名或手機"')}{field("預約日期", "day", day, "date")}
       <button class="btn primary">搜尋</button><a class="btn outline" href="{e(dashboard_url(clear=True))}">清除</a></form>
-      <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div>
-      <div class="inline-form order-pagination"><span class="caption">共 {count} 筆 · 第 {current_page} / {last_page} 頁</span>{previous}{following}</div></section>
+      <div class="inline-form order-pagination"><span class="caption">共 {count} 筆 · 第 {current_page} / {last_page} 頁</span>{previous}{following}</div>
+      <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
       <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
 
 

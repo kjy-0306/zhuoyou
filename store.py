@@ -243,10 +243,16 @@ def image_type(proof):
     raise ValueError("請上傳 PNG、JPG 或 WebP 圖片")
 
 
+def can_report_payment(booking, payment, now):
+    return (booking["state"] != "cancelled" and booking["mode"] != "legacy"
+            and payment["status"] in ("awaiting", "rejected") and payment["expires"] > now
+            and booking["ends"] > now)
+
+
 def report_transfer(db, identifier, payment_id, values, proof, now):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if booking["state"] in ("cancelled",) or booking["mode"] == "legacy" or payment["status"] not in ("awaiting", "rejected") or payment["expires"] <= now or booking["ends"] <= now:
+    if not can_report_payment(booking, payment, now):
         raise ValueError("此付款單已失效或正在核對，請查看訂單狀態")
     last_five = values.get("last_five", "").strip()
     if not re.fullmatch(r"\d{5}", last_five):
@@ -255,6 +261,8 @@ def report_transfer(db, identifier, payment_id, values, proof, now):
     transferred_at = parse_time(values.get("transferred_at", ""))
     if transferred_at < payment["created"] - 300 or transferred_at > now + 300:
         raise ValueError("轉帳時間應在付款單建立後、目前時間之前")
+    if booking["checked_out"] and transferred_at > booking["checked_out"]:
+        raise ValueError("已回報離場，僅可補充離場前已完成的轉帳紀錄")
     proof_type = image_type(proof)
     db.execute("""UPDATE payments SET status='review',reported_amount=?,last_five=?,transferred_at=?,
         reported_at=?,proof=?,proof_type=?,review_note=NULL WHERE id=?""",
@@ -275,7 +283,7 @@ def issue_tickets(db, booking_id, guests):
 def approve(db, identifier, payment_id, values, now):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if payment["status"] != "review" or booking["state"] == "cancelled" or booking["ends"] <= now:
+    if payment["status"] != "review" or booking["state"] == "cancelled" or booking["mode"] == "legacy":
         raise ValueError("此付款單目前無法確認")
     actual = number(values.get("verified_amount"), 1, 10000000, "請輸入帳戶實際入帳金額")
     reference = values.get("bank_ref", "").strip().upper()
@@ -295,7 +303,8 @@ def approve(db, identifier, payment_id, values, now):
                    (payment["guests"], actual, identifier))
     else:
         db.execute("UPDATE bookings SET state='paid' WHERE id=?", (identifier,))
-    issue_tickets(db, identifier, payment["guests"])
+    if now < booking["ends"] and not booking["checked_out"]:
+        issue_tickets(db, identifier, payment["guests"])
     db.execute("""UPDATE payments SET status='confirmed',verified_amount=?,verified_at=?,bank_ref=?
         WHERE id=?""", (actual, now, unique_ref, payment_id))
     event(db, identifier, "入帳核對完成", now, f"{payment_id} · NT$ {actual}")

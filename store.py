@@ -445,6 +445,21 @@ def refund_total(db, identifier):
         JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=?""", (identifier,)).fetchone()[0]
 
 
+def reconciliation_records(db, mode, day_start):
+    if mode not in ("test", "live", "legacy"):
+        raise ValueError("請選擇有效的營運模式")
+    day_end = day_start + 86400
+    return db.execute("""SELECT b.id AS booking_id,b.order_no,p.verified_at AS at,
+        p.verified_amount AS amount,p.bank_ref,'payment' AS kind
+        FROM payments p JOIN bookings b ON p.booking_id=b.id
+        WHERE b.mode=? AND p.status='confirmed' AND p.verified_at>=? AND p.verified_at<?
+        UNION ALL
+        SELECT b.id,b.order_no,r.recorded_at,-r.amount,r.bank_ref,'refund'
+        FROM refunds r JOIN payments p ON p.id=r.payment_id JOIN bookings b ON b.id=p.booking_id
+        WHERE b.mode=? AND r.recorded_at>=? AND r.recorded_at<?
+        ORDER BY at DESC,kind,bank_ref""", (mode, day_start, day_end, mode, day_start, day_end)).fetchall()
+
+
 def record_refund(db, identifier, payment_id, values, now):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)

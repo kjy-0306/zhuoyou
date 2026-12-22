@@ -305,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
                 store.set_daily_code(db, values.get("day", ""), values.get("mode", ""), values.get("code", "").strip())
                 return redirect("/admin/codes")
             return html(views.admin_codes(db, csrf, now))
+        if not post and parts == ["reconciliation"]:
+            return html(views.admin_reconciliation(db, now, values.get("day"), values.get("mode")))
         if len(parts) >= 2 and parts[0] == "booking":
             identifier = parts[1]
             booking = store.get_booking(db, identifier)

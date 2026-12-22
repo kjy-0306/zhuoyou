@@ -13,6 +13,7 @@ from urllib.request import build_opener, HTTPCookieProcessor, urlopen
 
 import demo
 import store
+import views
 from test_demo import approval_form, PROOF, report_form, reservation_form
 
 
@@ -85,6 +86,27 @@ class RefundTests(unittest.TestCase):
                 store.record_refund(db, paid_id, paid_payment, self.refund_form(100, "REF-6"), self.now)
             self.assertEqual(store.refund_total(db, paid_id), 0)
 
+    def test_reconciliation_uses_record_dates_and_isolates_modes(self):
+        self.now = store.parse_time("2026-12-23T10:00")
+        day_start = store.parse_time("2026-12-23T00:00")
+        with store.transaction(self.database) as db:
+            booking_id, payment = self.paid_booking(db)
+            store.cancel(db, booking_id, self.now, admin=True, reason="Test cancellation")
+            store.record_refund(db, booking_id, payment, self.refund_form(100, "DAY-ONE"), self.now)
+            store.record_refund(db, booking_id, payment, self.refund_form(50, "DAY-TWO"), self.now+86400)
+            store.save_settings(db, store.DEFAULTS | {"mode":"live", "bank_name":"Test bank", "bank_code":"999",
+                "bank_account":"000000000000", "bank_holder":"Test holder"})
+            live, _ = self.paid_booking(db)
+            first_day = store.reconciliation_records(db, "test", day_start)
+            second_day = store.reconciliation_records(db, "test", day_start+86400)
+            self.assertEqual(sum(row["amount"] for row in first_day), 100)
+            self.assertEqual(sum(row["amount"] for row in second_day), -50)
+            self.assertEqual([row["booking_id"] for row in store.reconciliation_records(db, "live", day_start)], [live])
+            page = views.admin_reconciliation(db, self.now, "2026-12-23", "test")
+            self.assertIn("DAY-ONE", page)
+            self.assertNotIn("DAY-TWO", page)
+            self.assertNotIn(live, page)
+
     def test_http_refund_requires_admin_csrf_and_hides_private_reference(self):
         with store.transaction(self.database) as db:
             booking_id, payment = self.paid_booking(db)
@@ -117,6 +139,12 @@ class RefundTests(unittest.TestCase):
             owner.open(refund_url, data=urlencode(form).encode(), timeout=5)
         invalid_csrf.exception.close()
         with owner.open(refund_url, data=urlencode(form | {"csrf": csrf}).encode(), timeout=5) as page:
+            body = page.read().decode()
+            self.assertIn("PRIVATE-REFUND-ID", body)
+            self.assertIn("NT$ 150", body)
+        with store.transaction(self.database) as db:
+            refund_day = store.taipei_time(store.refund_records(db, booking_id)[0]["recorded_at"], "%Y-%m-%d")
+        with owner.open(base + f"/admin/reconciliation?day={refund_day}", timeout=5) as page:
             body = page.read().decode()
             self.assertIn("PRIVATE-REFUND-ID", body)
             self.assertIn("NT$ 150", body)

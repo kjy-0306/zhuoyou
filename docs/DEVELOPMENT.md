@@ -43,6 +43,21 @@ cd zhuoyou
 
 2026-12-22 已在隔離的本機工作樹合併待審 PR #1～#4，無合併衝突，12 項 Python 回歸測試及 JavaScript 語法檢查通過。另以 Chrome 無頭瀏覽器、430 像素手機視窗、受控制的預約時間及獨立測試資料庫執行：手機預約與試算、重複桌位阻擋、合成匯款回報、管理員確認、顧客頁自動更新及顯示測試入場密碼、另一顧客頁的報到同步、離場後撤回入口資訊與有效訂單統計，均通過。實際裝置的共同人工驗收、追加付款等其他測試狀況及正式金流設備驗收仍須執行。這次驗證未推送合併版本至主分支。
 
+### 共同驗收版本
+
+從 `preview/acceptance` 分支取得整合 PR #1～#8 的測試版本，各自使用獨立的測試資料庫。
+
+```bash
+git clone --branch preview/acceptance --single-branch https://github.com/kjy-0306/zhuoyou.git
+cd zhuoyou
+python -m unittest discover -s tests
+python demo.py
+```
+
+Windows 可雙擊 `start-zhuoyou.cmd` 啟動，顧客頁為 `http://127.0.0.1:8000/`，管理頁為 `/admin`，揪團頁為 `/match`。首次進入測試管理頁可自行設定至少 6 個字元的密碼。
+
+2026-12-22 已從 GitHub 重新 clone 共同驗收分支，19 項 Python 測試及兩份 JavaScript 語法檢查通過。另以 Chrome 測試桌位即時停用、虛擬付款通知、入口密碼及報到狀態更新、手機跨日預約，以及提前和現場揪團的即時名額更新與團主預約。請共同負責人依上述操作流程驗收後，再逐筆檢閱及合併 PR。
+
 ## 正式營運前需共同確認
 
 | 項目 | 需決定或提供的資料 | 驗收條件 |

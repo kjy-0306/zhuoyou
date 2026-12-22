@@ -81,6 +81,41 @@ class AdminDashboardTests(unittest.TestCase):
             mismatch = views.admin_dashboard(db, "test-token", arrival, selected="mismatch", mode="test")
             self.assertIn(test_paid["order_no"], mismatch)
             self.assertNotIn(test_review["order_no"], mismatch)
+            paid = views.admin_dashboard(db, "test-token", arrival, selected="paid", mode="test")
+            self.assertIn(test_paid["order_no"], paid)
+            self.assertNotIn(test_checkout["order_no"], paid)
+
+    def test_order_search_and_pagination_preserve_mode_and_date_filters(self):
+        with store.transaction(self.database) as db:
+            orders = []
+            for index in range(31):
+                form = reservation_form(self.now, desk=1) | {
+                    "start": store.taipei_time(self.now+600+index*7200, "%Y-%m-%dT%H:%M"),
+                    "name": f"Searchable customer {index}", "phone": f"090000{index:04d}",
+                }
+                identifier = store.reserve(db, form, self.now)
+                orders.append(store.get_booking(db, identifier))
+            store.save_settings(db, store.DEFAULTS | {
+                "mode": "live", "bank_name": "測試銀行", "bank_code": "999",
+                "bank_account": "000000000000", "bank_holder": "測試戶名",
+            })
+            live = store.reserve(db, reservation_form(self.now) | {"name":"Searchable customer live"}, self.now)
+            first = views.admin_dashboard(db, "test-token", self.now, mode="test", query="Searchable")
+            second = views.admin_dashboard(db, "test-token", self.now, mode="test", query="Searchable", page="2")
+            self.assertIn("共 31 筆 · 第 1 / 2 頁", first)
+            self.assertIn("共 31 筆 · 第 2 / 2 頁", second)
+            self.assertNotIn(orders[0]["order_no"], first)
+            self.assertIn(orders[0]["order_no"], second)
+            self.assertNotIn(live, first)
+            self.assertIn("q=Searchable&amp;page=2", first)
+            phone = views.admin_dashboard(db, "test-token", self.now, mode="test", query="090-000-0000")
+            self.assertIn(orders[0]["order_no"], phone)
+            self.assertNotIn(orders[1]["order_no"], phone)
+            date_filtered = views.admin_dashboard(db, "test-token", self.now, mode="test", day="2026-12-24")
+            self.assertIn(orders[6]["order_no"], date_filtered)
+            self.assertNotIn(orders[0]["order_no"], date_filtered)
+            special = views.admin_dashboard(db, "test-token", self.now, mode="test", query="%_'")
+            self.assertIn("共 0 筆", special)
 
     def test_legacy_orders_remain_accessible_and_invalid_mode_falls_back(self):
         with store.transaction(self.database) as db:
@@ -122,6 +157,10 @@ class AdminDashboardTests(unittest.TestCase):
                     body = page.read().decode()
                     self.assertIn("目前檢視：測試訂單", body)
                     self.assertIn(test_order["order_no"], body)
+                    self.assertNotIn(live_order["order_no"], body)
+                with owner.open(base + "/admin?mode=test&q=" + test_order["order_no"], timeout=5) as page:
+                    body = page.read().decode()
+                    self.assertIn("共 1 筆", body)
                     self.assertNotIn(live_order["order_no"], body)
             finally:
                 server.shutdown()

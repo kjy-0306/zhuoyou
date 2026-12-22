@@ -179,6 +179,9 @@ summary { font-weight: 700; }
 .lock-symbol { font-size: 2.5rem; color: #728a73; }
 .inline-form { display: flex; gap: 12px; align-items: end; margin: 15px 0; }
 .inline-form .field { flex: 1; }
+.order-search, .order-pagination { flex-wrap: wrap; }
+.order-search .field { flex: 1 1 200px; min-width: 0; }
+.order-pagination { align-items: center; }
 .ticket { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #f0f4ed; padding: 10px 12px; margin: 8px 0; border-radius: 9px; font-size: .84rem; }
 .ticket strong { font-variant-numeric: tabular-nums; letter-spacing: .07em; }
 .stats { display: grid; grid-template-columns: repeat(4,1fr); gap: 14px; margin-bottom: 22px; }

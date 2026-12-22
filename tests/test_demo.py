@@ -191,6 +191,7 @@ class BookingTests(unittest.TestCase):
             return open_url(url, data=urlencode(values).encode(), timeout=10)
 
         with urlopen(base, timeout=5) as page:
+            self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
             self.assertIn("預約你的桌位", page.read().decode())
         with post(base + "/reserve", reservation_form(self.now)) as page:
             booking_url = page.url
@@ -218,7 +219,18 @@ class BookingTests(unittest.TestCase):
         admin_url = base + "/admin/booking/" + identifier
         with post(admin_url + "/approve/" + payment, approval_form("HTTP-1")) as page:
             self.assertIn("首次設定管理員", page.read().decode())
-        with post(base + "/admin/setup", {"password": "test-only-password", "confirm": "test-only-password"}, owner) as page:
+        setup_data = urlencode({"password": "test-only-password", "confirm": "test-only-password"}).encode()
+        for origin, fetch_site in [("null", "same-origin"), ("https://example.com", "cross-site")]:
+            request = Request(base + "/admin/setup", data=setup_data,
+                              headers={"Origin": origin, "Sec-Fetch-Site": fetch_site})
+            with self.assertRaises(HTTPError) as invalid_origin:
+                owner.open(request, timeout=10)
+            with invalid_origin.exception as response:
+                self.assertEqual(response.code, 400)
+                self.assertIn("無效的表單來源", response.read().decode())
+        request = Request(base + "/admin/setup", data=setup_data,
+                          headers={"Origin": base, "Sec-Fetch-Site": "same-origin"})
+        with owner.open(request, timeout=10) as page:
             self.assertIn("營運總覽", page.read().decode())
         with owner.open(admin_url, timeout=5) as page:
             body = page.read().decode()

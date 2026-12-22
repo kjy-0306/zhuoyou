@@ -17,10 +17,10 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 import webbrowser
 
-import store
-import views
 import matching
 import match_views
+import store
+import views
 
 DATABASE = Path(__file__).with_name("demo.sqlite3")
 FRONTEND = Path(__file__).with_name("frontend")

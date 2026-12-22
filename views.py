@@ -278,9 +278,10 @@ def admin_dashboard(db, token, now, selected="all"):
       <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
 
 
-def admin_schedule(db, now, day=None, mode=None):
+def admin_schedule(db, now, day=None, mode=None, token=None):
     labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
-    mode = mode if mode in labels else store.settings(db)["mode"]
+    current_mode = store.settings(db)["mode"]
+    mode = mode if mode in labels else current_mode
     day = day or store.taipei_time(now, "%Y-%m-%d")
     try:
         day_start = store.parse_time(day + "T00:00")
@@ -290,30 +291,56 @@ def admin_schedule(db, now, day=None, mode=None):
         raise ValueError("請選擇有效日期") from exc
     date = store.taipei_time(day_start, "%Y-%m-%d")
     rows = store.daily_reservations(db, day_start, mode, now)
+    blocked_rows = store.daily_table_blocks(db, day_start, mode)
+    can_edit = bool(token and mode == current_mode)
     options = "".join(f'<option value="{key}" {"selected" if key == mode else ""}>{label}</option>' for key, label in labels.items())
     tables = {desk: [] for desk in store.TABLES}
     for row in rows:
         tables.setdefault(row["desk"], []).append(row)
+    blocked_tables = {}
+    for row in blocked_rows:
+        blocked_tables.setdefault(row["desk"], []).append(row)
     cards = ""
     for desk, bookings in tables.items():
         capacity = f'{store.TABLES[desk]} 人桌' if desk in store.TABLES else "舊版桌位"
-        blocks = ""
+        entries = []
         for row in bookings:
             label, tone = status(row, now)
             start = store.taipei_time(row["starts"], "%m/%d %H:%M")
             end = store.taipei_time(row["ends"], "%m/%d %H:%M")
-            blocks += f'''<div class="payment-card"><div class="payment-head"><strong>{start} — {end}</strong>{badge(label, tone)}</div>
+            entry = f'''<div class="payment-card"><div class="payment-head"><strong>{start} — {end}</strong>{badge(label, tone)}</div>
               <p>{row["guests"]} 位 · {e(row["customer_name"] or "舊版訂單")} · {e(row["order_no"] or "—")}</p>
               <a class="btn outline mini" href="/admin/booking/{row["id"]}">查看訂單 →</a></div>'''
-        cards += f'''<section class="panel"><div class="payment-head"><h2>第 {desk} 桌</h2><span class="caption">{capacity} · {len(bookings)} 筆</span></div>
-          {blocks or '<p class="caption">此日無預約時段</p>'}</section>'''
+            entries.append((row["starts"], entry))
+        for row in blocked_tables.get(desk, []):
+            start = store.taipei_time(row["starts"], "%m/%d %H:%M")
+            end = store.taipei_time(row["ends"], "%m/%d %H:%M")
+            release = f'''<form method="post" action="/admin/schedule/release/{row["id"]}">{csrf(token)}
+                <input type="hidden" name="day" value="{date}"><button class="btn outline mini">解除暫停</button></form>''' if can_edit and row["ends"] > now else ""
+            entry = f'''<div class="payment-card"><div class="payment-head"><strong>{start} — {end}</strong>{badge("暫停開放", "neutral")}</div>
+              <p>{e(row["reason"])}</p>{release}</div>'''
+            entries.append((row["starts"], entry))
+        blocks = "".join(entry for _, entry in sorted(entries, key=lambda item: item[0]))
+        cards += f'''<section class="panel"><div class="payment-head"><h2>第 {desk} 桌</h2><span class="caption">{capacity} · {len(bookings)} 筆預約 · {len(blocked_tables.get(desk, []))} 段暫停</span></div>
+          {blocks or '<p class="caption">此日無預約或暫停時段</p>'}</section>'''
+    block_form = ""
+    if can_edit and day_start + 86400 > now:
+        default_start = max(day_start, (now // 60 + 1) * 60)
+        desk_options = "".join(f'<option value="{desk}">第 {desk} 桌</option>' for desk in store.TABLES)
+        block_form = f'''<section class="panel"><h2>設定桌位暫停</h2><p class="caption">可用於清潔、維修或店方活動。既有預約的時段須先完成訂單處理。</p>
+          <form method="post" action="/admin/schedule" class="stack">{csrf(token)}<input type="hidden" name="mode" value="{mode}">
+          <label class="field"><span>桌位</span><select name="desk">{desk_options}</select></label><div class="form-grid">
+          {field("暫停開始", "starts", store.taipei_time(default_start, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}
+          {field("暫停結束", "ends", store.taipei_time(default_start+3600, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}</div>
+          {field("店方備註", "reason", "", "text", 'required maxlength="200" placeholder="例如 清潔或維修"')}
+          <button class="btn primary">暫停桌位</button></form></section>'''
     return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>每日桌位時段</h1>
-      <p>{store.taipei_time(day_start, "%Y/%m/%d")} · {labels[mode]} · {len(rows)} 筆預約</p></div><a class="btn outline" href="/admin">返回營運總覽</a></div>
+      <p>{store.taipei_time(day_start, "%Y/%m/%d")} · {labels[mode]} · {len(rows)} 筆預約 · {len(blocked_rows)} 段暫停</p></div><a class="btn outline" href="/admin">返回營運總覽</a></div>
       {mode_notice(mode)}<section class="panel"><form method="get" action="/admin/schedule" class="inline-form">
       {field("日期", "day", date, "date", "required")}<label class="field"><span>訂單模式</span><select name="mode">{options}</select></label>
       <button class="btn primary">查看</button></form><div class="tabs"><a href="/admin/schedule?day={previous}&amp;mode={mode}">← 前一日</a>
       <a href="/admin/schedule?day={store.taipei_time(now, "%Y-%m-%d")}&amp;mode={mode}">今天</a><a href="/admin/schedule?day={following}&amp;mode={mode}">下一日 →</a></div></section>
-      <div class="info-grid">{cards}</div></section>''', "每日桌位時段", True)
+      {block_form}<div class="info-grid">{cards}</div></section>''', "每日桌位時段", True)
 
 
 def admin_settings(cfg, token):

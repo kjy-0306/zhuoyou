@@ -231,8 +231,17 @@ class Handler(BaseHTTPRequestHandler):
                 store.save_settings(db, values)
                 return redirect("/admin/settings")
             return html(views.admin_settings(store.settings(db), csrf))
-        if not post and parts == ["schedule"]:
-            return html(views.admin_schedule(db, now, values.get("day"), values.get("mode")))
+        if parts == ["schedule"]:
+            if post:
+                store.create_table_block(db, values, now)
+                day = store.taipei_time(store.parse_time(values["starts"]), "%Y-%m-%d")
+                return redirect(f"/admin/schedule?day={day}&mode={values['mode']}")
+            return html(views.admin_schedule(db, now, values.get("day"), values.get("mode"), csrf))
+        if post and len(parts) == 3 and parts[:2] == ["schedule", "release"]:
+            block = store.release_table_block(db, parts[2], now)
+            selected_day = store.parse_time(values["day"] + "T00:00") if values.get("day") else block["starts"]
+            day = store.taipei_time(selected_day, "%Y-%m-%d")
+            return redirect(f"/admin/schedule?day={day}&mode={block['mode']}")
         if parts == ["codes"]:
             if post:
                 store.set_daily_code(db, values.get("day", ""), values.get("mode", ""), values.get("code", "").strip())

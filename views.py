@@ -236,17 +236,6 @@ def booking_page(db, booking, now):
       </aside></div></section>""", "我的預約")
 
 
-def admin_login(setup=False, message="", minimum=6):
-    title = "首次設定管理員" if setup else "店主管理登入"
-    hint = f"請設定至少 {minimum} 個字元的管理密碼，密碼將以雜湊保存。" if setup else "管理預約、核對入帳、人數與每日入口密碼。"
-    password_attrs = f'required minlength="{minimum}" maxlength="200" autocomplete="new-password"'
-    return layout(f"""<section class="shell inner-page narrow"><div class="panel"><div class="kicker">OWNER PORTAL</div><h1>{title}</h1><p>{hint}</p>
-    {alert(message, "error") if message else ""}<form method="post" action="/admin/{'setup' if setup else 'login'}" class="stack">
-    {field("管理密碼", "password", "", "password", password_attrs if setup else 'required maxlength="200" autocomplete="current-password"')}
-    {field("再次輸入密碼", "confirm", "", "password", password_attrs) if setup else ""}
-    <button class="btn primary full">{'建立管理帳號' if setup else '登入管理後台'} →</button></form></div></section>""", title)
-
-
 def admin_password(token, minimum):
     attrs = f'required minlength="{minimum}" maxlength="200" autocomplete="new-password"'
     return layout(f'''<section class="shell inner-page narrow"><div class="panel"><h1>變更管理密碼</h1>
@@ -256,6 +245,17 @@ def admin_password(token, minimum):
       {field("新管理密碼", "password", "", "password", attrs)}
       {field("再次輸入新密碼", "confirm", "", "password", attrs)}
       <button class="btn primary">儲存新密碼</button><a class="btn outline" href="/admin/settings">返回設定</a></form></div></section>''', "變更管理密碼", True)
+
+
+def admin_login(setup=False, message="", minimum=6):
+    title = "首次設定管理員" if setup else "店主管理登入"
+    hint = f"請設定至少 {minimum} 個字元的管理密碼，密碼將以雜湊保存。" if setup else "管理預約、核對入帳、人數與每日入口密碼。"
+    password_attrs = f'required minlength="{minimum}" maxlength="200" autocomplete="new-password"'
+    return layout(f"""<section class="shell inner-page narrow"><div class="panel"><div class="kicker">OWNER PORTAL</div><h1>{title}</h1><p>{hint}</p>
+    {alert(message, "error") if message else ""}<form method="post" action="/admin/{'setup' if setup else 'login'}" class="stack">
+    {field("管理密碼", "password", "", "password", password_attrs if setup else 'required maxlength="200" autocomplete="current-password"')}
+    {field("再次輸入密碼", "confirm", "", "password", password_attrs) if setup else ""}
+    <button class="btn primary full">{'建立管理帳號' if setup else '登入管理後台'} →</button></form></div></section>""", title)
 
 
 def admin_dashboard(db, token, now, selected="all"):

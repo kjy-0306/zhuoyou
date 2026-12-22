@@ -69,6 +69,7 @@ class BookingTests(unittest.TestCase):
             self.assertTrue(active[1]["available"])
 
     def test_report_does_not_release_password_and_requires_verified_amount(self):
+        self.now = store.parse_time("2026-12-22T10:00")
         with store.transaction(self.database) as db:
             identifier, payment = self.make_booking(db)
             booking = store.get_booking(db, identifier)
@@ -86,6 +87,15 @@ class BookingTests(unittest.TestCase):
             self.assertIsNotNone(store.access_code(db, booking, max(self.now, booking["starts"]-840))[0])
             self.assertEqual(db.execute("SELECT count(*) FROM admission WHERE booking_id=?", (identifier,)).fetchone()[0], 2)
             self.assertIsNone(store.access_code(db, booking, booking["ends"])[0])
+
+    def test_next_day_admission_waits_until_the_booking_date(self):
+        self.now = store.parse_time("2026-12-22T23:50")
+        with store.transaction(self.database) as db:
+            identifier, payment = self.make_booking(db)
+            self.pay(db, identifier, payment)
+            booking = store.get_booking(db, identifier)
+            self.assertIsNone(store.access_code(db, booking, self.now)[0])
+            self.assertIsNotNone(store.access_code(db, booking, booking["starts"])[0])
 
     def test_duplicate_bank_reference_cannot_confirm_two_orders(self):
         with store.transaction(self.database) as db:

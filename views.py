@@ -158,6 +158,9 @@ def payment_form(payment, booking, now):
 
 
 def payment_card(payment, booking, now):
+    virtual_account = ""
+    if booking["mode"] == "test" and store.test_payment_open(booking, payment, now):
+        virtual_account = f'<div class="notice test"><strong>測試虛擬帳號</strong><p class="preline">{e(store.test_virtual_account(payment["id"]))}</p><p>模擬金流用識別碼，無法實際匯款。系統收到經驗證的模擬付款通知後會自動更新訂單。</p></div>'
     labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
@@ -172,9 +175,11 @@ def payment_card(payment, booking, now):
         content += alert(f'已收到 NT$ {payment["reported_amount"]:,} 的匯款回報，末五碼 {payment["last_five"]}。店方確認實際入帳後會更新此頁。')
     elif state == "confirmed":
         content += f'<p class="caption">核對時間 {store.taipei_time(payment["verified_at"])}</p>'
+        if booking["mode"] == "test" and (payment["bank_ref"] or "").startswith("test:SIMULATED:"):
+            content += alert("模擬付款通知已確認，未發生實際匯款。", "test")
     elif payment["review_note"]:
         content += alert(payment["review_note"], "error")
-    return f'<section class="payment-card">{content}</section>'
+    return f'<section class="payment-card">{virtual_account}{content}</section>'
 
 
 def booking_page(db, booking, now):
@@ -313,6 +318,7 @@ def admin_booking(db, booking, token, now):
     base = f"/admin/booking/{identifier}"
     label, tone = status(booking, now)
     cards = ""
+    simulation_enabled = store.settings(db)["mode"] == "test"
     for p in store.payments(db, identifier):
         kind = "預約費用" if p["kind"] == "initial" else f'追加 {p["guests"]} 人'
         card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消"}[p["status"]],"amber")}</div>'
@@ -328,6 +334,8 @@ def admin_booking(db, booking, token, now):
             card += f'<p>已確認 {money(p["verified_amount"])} · {e(p["bank_ref"])} · {store.taipei_time(p["verified_at"])}</p>'
         elif p["review_note"]:
             card += alert(p["review_note"], "error")
+        if simulation_enabled and store.test_payment_open(booking, p, now):
+            card += f'<form method="post" action="{base}/simulate-payment/{p["id"]}" class="stack">{csrf(token)}{alert("僅模擬金流成功回傳，不涉及實際匯款。", "test")}<button class="btn outline">模擬金流成功通知</button></form>'
         cards += f'<section class="payment-card">{card}</section>'
     actual = booking["observed_guests"]
     mismatch = any(count is not None and count != booking["guests"] for count in (actual, booking["reported_guests"]))

@@ -284,10 +284,15 @@ def approve(db, identifier, payment_id, values, now):
     if not 4 <= len(reference) <= 100 or values.get("checked") != "yes":
         raise ValueError("請核對帳戶入帳紀錄、輸入唯一交易識別碼並勾選確認")
     unique_ref = booking["mode"] + ":" + reference
-    if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
-        raise ValueError("此筆入帳識別碼已被其他付款單使用")
     if payment["kind"] == "initial" and booking["state"] != "review":
         raise ValueError("預約狀態不符合付款核對")
+    complete_verified_payment(db, booking, payment, actual, unique_ref, now, "入帳核對完成")
+
+
+def complete_verified_payment(db, booking, payment, actual, unique_ref, now, event_name):
+    identifier = booking["id"]
+    if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
+        raise ValueError("此筆入帳識別碼已被其他付款單使用")
     if payment["kind"] == "extra":
         if booking["state"] != "paid" or booking["guests"] + payment["guests"] > TABLES[booking["desk"]]:
             raise ValueError("此追加人數已超過桌位容量")
@@ -297,8 +302,48 @@ def approve(db, identifier, payment_id, values, now):
         db.execute("UPDATE bookings SET state='paid' WHERE id=?", (identifier,))
     issue_tickets(db, identifier, payment["guests"])
     db.execute("""UPDATE payments SET status='confirmed',verified_amount=?,verified_at=?,bank_ref=?
-        WHERE id=?""", (actual, now, unique_ref, payment_id))
-    event(db, identifier, "入帳核對完成", now, f"{payment_id} · NT$ {actual}")
+        WHERE id=?""", (actual, now, unique_ref, payment["id"]))
+    event(db, identifier, event_name, now, f"{payment['id']} · NT$ {actual}")
+
+
+def test_virtual_account(payment_id):
+    return "TEST-" + payment_id.upper()
+
+
+def test_payment_open(booking, payment, now):
+    if booking["mode"] != "test" or booking["checked_out"] or booking["ends"] <= now:
+        return False
+    if payment["status"] not in ("awaiting", "rejected", "review") or payment["expires"] <= now:
+        return False
+    if payment["kind"] == "initial":
+        expected = "review" if payment["status"] == "review" else "held"
+        return booking["state"] == expected
+    return payment["kind"] == "extra" and booking["state"] == "paid"
+
+
+def confirm_test_notification(db, payment_id, account, amount, reference, now):
+    row = db.execute("SELECT booking_id FROM payments WHERE id=?", (payment_id,)).fetchone()
+    if not row:
+        raise ValueError("查無此測試付款單")
+    booking = get_booking(db, row["booking_id"])
+    payment = get_payment(db, booking["id"], payment_id)
+    if settings(db)["mode"] != "test" or booking["mode"] != "test":
+        raise ValueError("模擬通知僅限測試模式及測試訂單")
+    if account != test_virtual_account(payment_id):
+        raise ValueError("測試虛擬帳號與付款單不符")
+    actual = number(amount, 1, 10000000, "測試入帳金額無效")
+    if actual != payment["amount"]:
+        raise ValueError("測試入帳金額與應收金額不符")
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_-]{4,60}", reference):
+        raise ValueError("測試交易識別碼無效")
+    unique_ref = "test:SIMULATED:" + reference
+    if payment["status"] == "confirmed" and payment["bank_ref"] == unique_ref and payment["verified_amount"] == actual:
+        return False
+    if not test_payment_open(booking, payment, now):
+        raise ValueError("此測試付款單已關閉或逾期，無法自動確認")
+    complete_verified_payment(db, booking, payment, actual, unique_ref, now, "模擬金流通知已確認")
+    return True
 
 
 def reject(db, identifier, payment_id, reason, now):

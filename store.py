@@ -126,6 +126,9 @@ def setup(database):
             nickname TEXT NOT NULL, people INTEGER NOT NULL, role TEXT NOT NULL,
             active INTEGER NOT NULL DEFAULT 1, joined INTEGER NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS match_members_group ON match_members(group_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS match_ticket_allocations (
+            member_token_hash TEXT NOT NULL REFERENCES match_members(token_hash),
+            pin TEXT PRIMARY KEY REFERENCES admission(pin))""")
 
 
 def settings(db):

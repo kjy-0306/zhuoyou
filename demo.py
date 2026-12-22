@@ -243,6 +243,10 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[3:] == ["leave"] and post:
                     matching.leave_group(db, group_id, token)
                     return redirect(path)
+                if parts[3:] == ["ticket"] and post:
+                    rate_limit("match-ticket", self.client_address[0], now, 30, 60)
+                    matching.check_in_member(db, group_id, token, values.get("pin", ""), now)
+                    return redirect(path)
                 if parts[3:] == ["reserve"] and not post:
                     context = matching.booking_context(db, group_id, token, now)
                     return html(views.home(store.settings(db), context))

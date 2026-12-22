@@ -69,6 +69,24 @@ def match_list(db, now, kind=None):
     <script src="/assets/matching.js" defer></script>''', "找玩家")
 
 
+def participant_admission(db, group, member, manage_url, now):
+    code, message, tickets, can_check_in = matching.member_admission(db, group, member, now)
+    result = '<div class="divider"></div><h3>我的入場資訊</h3>'
+    if not code:
+        return result + alert(message)
+    result += f'<div class="access-code"><div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p></div>'
+    result += '<p class="caption">以下報到憑證只屬於你本次加入的人數。開始時間到達後即可報到。</p>'
+    for index, ticket in enumerate(tickets, 1):
+        if ticket["used"]:
+            action = badge("已報到", "green")
+        elif can_check_in:
+            action = f'<form method="post" action="{manage_url}/ticket"><input type="hidden" name="pin" value="{e(ticket["pin"])}"><button class="btn mini outline">報到</button></form>'
+        else:
+            action = badge("待開桌", "neutral")
+        result += f'<div class="ticket"><span>第 {index} 位</span><strong>{e(ticket["pin"])}</strong>{action}</div>'
+    return result
+
+
 def group_page(db, group, now, member=None, token=None):
     label, tone = group_status(db, group, now)
     members = matching.public_members(db, group["id"])
@@ -92,8 +110,10 @@ def group_page(db, group, now, member=None, token=None):
             if member["role"] == "host" and left == 0:
                 actions += f'<p>已湊齊 {group["target"]} 人。請團主建立正式桌位訂單。</p><a class="btn primary full" href="{manage_url}/reserve#booking">為揪團預約桌位 →</a>'
             actions += f'<form method="post" action="{manage_url}/leave"><button class="btn outline full">{"取消整團" if member["role"] == "host" else "退出揪團"}</button></form>'
-        if group["booking_id"] and member["role"] == "host" and member["active"]:
-            actions += f'<a class="btn primary full" href="/booking/{group["booking_id"]}">管理桌位訂單 →</a>'
+        if group["booking_id"] and member["active"]:
+            if member["role"] == "host":
+                actions += f'<a class="btn primary full" href="/booking/{group["booking_id"]}">管理桌位訂單 →</a>'
+            actions += participant_admission(db, group, member, manage_url, now)
         actions += "</section>"
     return layout(f'''<section class="shell inner-page"><div class="section-title"><div><h1>{e(group["game"])}</h1>
       <p>{e(group_time(group))}</p></div><a class="btn outline" href="/match">所有揪團</a></div>

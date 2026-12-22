@@ -35,11 +35,14 @@ if (reservation) {
         const people = guests.valueAsNumber;
         const duration = Number(hours.value);
         document.getElementById("summary-date").textContent = date.value || "請選擇日期";
-        document.getElementById("summary-time").textContent = Number.isFinite(startTime.getTime())
-            ? time.value + " — " + new Intl.DateTimeFormat("zh-TW", {
-                timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-            }).format(new Date(startTime.getTime() + duration * 3600000))
-            : "—";
+        let timeRange = "—";
+        if (Number.isFinite(startTime.getTime()) && Number.isFinite(duration)) {
+            const end = taipeiParts(startTime.getTime() + duration * 3600000);
+            const endDate = end.year + "-" + end.month + "-" + end.day;
+            const endLabel = (endDate === date.value ? "" : endDate + " ") + end.hour + ":" + end.minute;
+            timeRange = time.value + " — " + endLabel;
+        }
+        document.getElementById("summary-time").textContent = timeRange;
         document.getElementById("summary-desk").textContent = selected ? "第 " + selected.value + " 桌" : "請選擇";
         document.getElementById("summary-guests").textContent = Number.isFinite(people) ? people + " 位" : "—";
         document.getElementById("summary-hours").textContent = duration + " 小時";

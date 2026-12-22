@@ -13,6 +13,7 @@ def money(value):
 
 
 def layout(content, title="一起開桌", admin=False):
+    schedule_link = '<a href="/admin/schedule">桌位時段</a>' if admin else ""
     brand = '<a class="brand" href="/"><span class="brand-mark">桌</span><span>桌由<small>ZHUOYOU</small></span></a>'
     navigation = ('<a href="/admin">營運總覽</a><a href="/admin/settings">營運設定</a><a href="/admin/codes">每日密碼</a><a href="/">顧客網站</a>'
                   if admin else '<a href="/#booking">預約桌位</a><a href="/info">收費與店內資訊</a><a href="/lookup">查詢預約</a><a class="nav-cta" href="/#booking">立即開桌 <span>↗</span></a>')
@@ -21,7 +22,7 @@ def layout(content, title="一起開桌", admin=False):
     <title>{e(title)}｜桌由 ZHUOYOU</title>
     <link rel="stylesheet" href="/assets/style.css"><script src="/assets/booking.js" defer></script>
     </head><body><header class="site-header"><div class="shell header-inner">{brand}
-    <nav aria-label="網站導覽">{navigation}</nav></div></header>
+    <nav aria-label="網站導覽">{schedule_link}{navigation}</nav></div></header>
     <main>{content}</main><footer><div class="shell footer-inner">{brand}<p>新竹 · 24 小時自助桌遊空間</p>
     <div><a href="/info">店內資訊</a><a href="/lookup">查詢預約</a><a href="/admin">店主管理</a></div></div></footer></body></html>"""
 
@@ -270,7 +271,7 @@ def admin_dashboard(db, token, now, selected="all"):
         mode_label = {"test": "測試", "live": "正式", "legacy": "舊版"}[row["mode"]]
         items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["id"] in reviews and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
     return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
-    <div class="inline-form"><a class="btn outline" href="/admin/schedule">桌位時段</a><form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div></div>
+    <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
     {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
       <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>

@@ -286,7 +286,7 @@ def admin_dashboard(db, token, now, selected="all"):
     {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
       <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
-      <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
+      <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section><section class="panel"><h3>款項紀錄</h3><p>按核對或退款記錄日期查看入帳、退款及其差額。</p><a class="btn outline" href="/admin/reconciliation">查看款項紀錄 →</a></section></div></div>""", "營運總覽", True)
 
 
 def admin_settings(cfg, token):
@@ -320,6 +320,32 @@ def admin_codes(db, token, now):
     <button class="btn primary">儲存當日密碼</button></form></section><section class="panel"><h2>已設定的日期</h2><div class="table-scroll"><table><thead><tr><th>日期</th><th>模式</th><th>密碼</th></tr></thead><tbody>{lines or '<tr><td colspan="3">尚未設定</td></tr>'}</tbody></table></div></section></div></div>""", "每日入口密碼", True)
 
 
+def admin_reconciliation(db, now, day=None, mode=None):
+    labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
+    mode = mode if mode in labels else store.settings(db)["mode"]
+    day = day or store.taipei_time(now, "%Y-%m-%d")
+    start = store.parse_time(day + "T00:00")
+    date = store.taipei_time(start, "%Y-%m-%d")
+    rows = store.reconciliation_records(db, mode, start)
+    received = sum(row["amount"] for row in rows if row["kind"] == "payment")
+    refunded = -sum(row["amount"] for row in rows if row["kind"] == "refund")
+    options = "".join(f'<option value="{key}" {"selected" if key == mode else ""}>{label}</option>' for key, label in labels.items())
+    items = ""
+    for row in rows:
+        label = "入帳核對" if row["kind"] == "payment" else "退款紀錄"
+        items += f'''<tr><td>{store.taipei_time(row["at"])}</td><td>{label}</td><td>{money(row["amount"])}</td>
+          <td>{e(row["bank_ref"])}</td><td><a href="/admin/booking/{row["booking_id"]}">{e(row["order_no"] or "舊版訂單")} →</a></td></tr>'''
+    return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>款項紀錄</h1>
+      <p>{date} · {labels[mode]}</p></div><a class="btn outline" href="/admin">返回營運總覽</a></div>{mode_notice(mode)}
+      <section class="panel"><form method="get" action="/admin/reconciliation" class="inline-form">
+      {field("記錄日期", "day", date, "date", "required")}<label class="field"><span>訂單模式</span><select name="mode">{options}</select></label>
+      <button class="btn primary">查看</button></form><p class="caption">按店方核對入帳或記錄退款的時間統計，可搭配銀行交易明細查核。</p></section>
+      <div class="stats"><div class="stat"><span>已核對入帳</span><strong>{money(received)}</strong></div>
+      <div class="stat"><span>已記錄退款</span><strong>{money(refunded)}</strong></div><div class="stat"><span>入帳扣除退款</span><strong>{money(received-refunded)}</strong></div></div>
+      <section class="panel"><h2>當日款項明細</h2><div class="table-scroll"><table><thead><tr><th>記錄時間</th><th>種類</th><th>金額</th>
+      <th>交易識別碼</th><th>訂單</th></tr></thead><tbody>{items or '<tr><td colspan="5">當日無款項紀錄</td></tr>'}</tbody></table></div></section></section>''', "款項紀錄", True)
+
+
 def admin_refunds(db, booking, token):
     if booking["state"] != "cancelled" or booking["mode"] == "legacy":
         return ""
@@ -349,7 +375,7 @@ def admin_refunds(db, booking, token):
           <p>扣除已記錄退款後的入帳餘額 {money(remaining)}</p>{f'<ul>{history}</ul>' if history else ""}{form}</section>'''
     title = "測試退款紀錄" if booking["mode"] == "test" else "退款紀錄"
     mode_hint = alert("此訂單與當前營運模式不同。請切換模式後再記錄退款。", "error") if not current_mode else ""
-    return f'''<section class="panel"><h2>{title}</h2>{mode_hint}
+    return f'''<section class="panel"><div class="payment-head"><h2>{title}</h2><a href="/admin/reconciliation?mode={booking["mode"]}">款項紀錄 →</a></div>{mode_hint}
       {alert("先由店方確認已完成退款，再記錄實際款項。測試時請使用虛構交易資訊。")}
       <dl class="summary-list"><div><dt>已核對入帳總額</dt><dd>{money(paid)}</dd></div>
       <div><dt>已記錄退款總額</dt><dd>{money(total)}</dd></div>

@@ -15,6 +15,7 @@ if (reservation) {
     let rate = Number(reservation.dataset.rate);
     let revision = 0;
     let available = false;
+    let checkingAvailability = false;
 
     function taipeiParts(timestamp) {
         return Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -59,16 +60,22 @@ if (reservation) {
         submit.disabled = !available || !selected || !quote.value;
     }
 
-    async function checkAvailability() {
+    async function checkAvailability(background = false) {
         const requestId = ++revision;
-        available = false;
         start.value = date.value && time.value ? date.value + "T" + time.value : "";
-        updateSummary();
+        if (!background) {
+            available = false;
+            updateSummary();
+        }
         if (!start.value || !guests.validity.valid) {
+            available = false;
+            checkingAvailability = false;
             availabilityNote.textContent = "請先填寫有效日期、時間和人數。";
+            updateSummary();
             return;
         }
-        availabilityNote.textContent = "正在確認空桌…";
+        checkingAvailability = true;
+        if (!background) availabilityNote.textContent = "正在確認空桌…";
         try {
             const query = new URLSearchParams({start: start.value, hours: hours.value, guests: guests.value});
             const response = await fetch("/api/availability?" + query.toString(), {cache: "no-store"});
@@ -88,18 +95,21 @@ if (reservation) {
             available = count > 0;
         } catch (error) {
             if (requestId !== revision) return;
+            available = false;
             availabilityNote.textContent = error.message || "暫時無法查詢空桌。";
             optionCards.forEach(card => {
                 card.querySelector("input").disabled = true;
                 card.querySelector("input").checked = false;
                 card.querySelector(".table-status").textContent = "請重查";
             });
+        } finally {
+            if (requestId === revision) checkingAvailability = false;
         }
         updateSummary();
     }
 
-    [date, time, hours, guests].forEach(control => control.addEventListener("change", checkAvailability));
-    guests.addEventListener("input", checkAvailability);
+    [date, time, hours, guests].forEach(control => control.addEventListener("change", () => checkAvailability()));
+    guests.addEventListener("input", () => checkAvailability());
     for (const [button, change] of [["minus", -1], ["plus", 1]]) {
         document.getElementById(button).addEventListener("click", () => {
             guests.value = String(Math.max(1, Math.min(4, Number(guests.value || 1) + change)));
@@ -107,6 +117,13 @@ if (reservation) {
         });
     }
     optionCards.forEach(card => card.querySelector("input").addEventListener("change", updateSummary));
+    function refreshTables() {
+        if (!document.hidden && !checkingAvailability && start.value && guests.validity.valid) {
+            checkAvailability(true);
+        }
+    }
+    setInterval(refreshTables, 5000);
+    document.addEventListener("visibilitychange", refreshTables);
     checkAvailability();
 }
 

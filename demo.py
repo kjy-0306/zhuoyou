@@ -9,8 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import sys
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
@@ -19,6 +21,7 @@ import webbrowser
 
 import store
 import views
+import payment_simulator
 
 DATABASE = Path(__file__).with_name("demo.sqlite3")
 FRONTEND = Path(__file__).with_name("frontend")
@@ -26,6 +29,7 @@ ASSETS = {"style.css": "text/css; charset=utf-8", "booking.js": "text/javascript
           "lounge.png": "image/png"}
 attempts = defaultdict(deque)
 attempts_lock = Lock()
+ADMIN_SIMULATION_KEY = secrets.token_bytes(32)
 
 
 def setup():
@@ -138,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(result)
         except (ValueError, KeyError, UnicodeError) as exc:
             message = str(exc) if not isinstance(exc, KeyError) else "缺少必要資料"
-            if parts == ["api", "availability"]:
+            if parts in (["api", "availability"], ["api", "test-payment-notification"]):
                 return self.send(json_response({"error": message}, 400))
             if parts[:1] == ["admin"]:
                 back = f"/admin/booking/{parts[2]}" if len(parts) >= 3 and parts[1] == "booking" else "/admin"
@@ -150,6 +154,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(html(views.layout(body, "請確認操作"), 400))
 
     def customer_route(self, db, parts, post, values, proof, now):
+        if post and parts == ["api", "test-payment-notification"]:
+            key = os.environ.get("ZHUOYOU_TEST_PAYMENT_SECRET", "").encode("utf-8")
+            if not key:
+                return json_response({"error": "未啟用外部測試通知"}, 404)
+            updated = payment_simulator.receive(db, values, key, now)
+            return json_response({"verified": True, "updated": updated, "mode": "test"})
         if not post and parts == [""]:
             return html(views.home(store.settings(db)))
         if not post and parts == ["info"]:
@@ -249,6 +259,10 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, payment["proof"], {"Content-Type": payment["proof_type"], "Content-Disposition": "inline"}
             if post and len(parts) == 4 and parts[2] == "approve":
                 store.approve(db, identifier, parts[3], values, now)
+            elif post and len(parts) == 4 and parts[2] == "simulate-payment":
+                payment = store.get_payment(db, identifier, parts[3])
+                notice = payment_simulator.notification(payment, ADMIN_SIMULATION_KEY)
+                payment_simulator.receive(db, notice, ADMIN_SIMULATION_KEY, now)
             elif post and len(parts) == 4 and parts[2] == "reject":
                 store.reject(db, identifier, parts[3], values.get("reason", ""), now)
             elif post and parts[2:] == ["attendance"]:

@@ -317,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
                 store.record_attendance(db, identifier, values.get("count"), values.get("note", ""), now, observed=True)
             elif post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now, admin=True, reason=values.get("reason", ""))
+            elif post and len(parts) == 4 and parts[2] == "refund":
+                store.record_refund(db, identifier, parts[3], values, now)
             else:
                 return html(views.layout(views.alert("找不到管理頁面"), admin=True), 404)
             return redirect("/admin/booking/" + identifier)

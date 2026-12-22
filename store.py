@@ -97,6 +97,11 @@ def setup(database):
             verified_amount INTEGER, verified_at INTEGER, review_note TEXT)""")
         db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS unique_bank_ref
             ON payments(bank_ref) WHERE bank_ref IS NOT NULL""")
+        db.execute("""CREATE TABLE IF NOT EXISTS refunds (
+            id TEXT PRIMARY KEY, payment_id TEXT NOT NULL REFERENCES payments(id),
+            amount INTEGER NOT NULL CHECK(amount>0), bank_ref TEXT NOT NULL UNIQUE,
+            recorded_at INTEGER NOT NULL, note TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS refund_payment ON refunds(payment_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS daily_codes (
             day TEXT NOT NULL, mode TEXT NOT NULL, code TEXT NOT NULL,
             PRIMARY KEY(day, mode))""")
@@ -398,14 +403,58 @@ def cancel(db, identifier, now, admin=False, reason=""):
     booking = get_booking(db, identifier)
     if booking["state"] == "cancelled":
         return
+    if booking["mode"] == "legacy":
+        raise ValueError("舊版訂單僅供查閱")
     if not admin and (booking["state"] != "held" or db.execute(
             "SELECT 1 FROM payments WHERE booking_id=? AND status!='awaiting'", (identifier,)).fetchone()):
         raise ValueError("已回報轉帳或完成付款，請聯絡客服辦理取消")
-    if admin and not reason.strip():
+    if admin and not 1 <= len(reason.strip()) <= 500:
         raise ValueError("請記錄取消及款項處理情況")
     db.execute("UPDATE bookings SET state='cancelled',pin=NULL WHERE id=?", (identifier,))
     db.execute("UPDATE payments SET status='cancelled' WHERE booking_id=? AND status!='confirmed'", (identifier,))
     event(db, identifier, "預約取消", now, reason.strip())
+
+
+def refund_records(db, identifier):
+    return db.execute("""SELECT r.*,p.kind,p.guests FROM refunds r
+        JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=?
+        ORDER BY r.recorded_at,r.id""", (identifier,)).fetchall()
+
+
+def refund_total(db, identifier):
+    return db.execute("""SELECT COALESCE(sum(r.amount),0) FROM refunds r
+        JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=?""", (identifier,)).fetchone()[0]
+
+
+def record_refund(db, identifier, payment_id, values, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if booking["state"] != "cancelled" or booking["mode"] not in ("test", "live"):
+        raise ValueError("僅可記錄已取消訂單的退款")
+    if booking["mode"] != settings(db)["mode"]:
+        raise ValueError("請切換至此訂單的營運模式再記錄退款")
+    if payment["status"] != "confirmed" or not payment["verified_amount"]:
+        raise ValueError("尚未核對入帳的付款單無法記錄退款")
+    amount = number(values.get("amount"), 1, payment["verified_amount"], "退款金額不得超過已核對入帳的金額")
+    reference = values.get("bank_ref", "").strip().upper()
+    note = values.get("reason", "").strip()
+    if not 4 <= len(reference) <= 100 or not 1 <= len(note) <= 500 or values.get("checked") != "yes":
+        raise ValueError("請核對實際退款紀錄、輸入唯一交易識別碼及備註，並勾選確認")
+    unique_ref = booking["mode"] + ":" + reference
+    existing = db.execute("SELECT * FROM refunds WHERE bank_ref=?", (unique_ref,)).fetchone()
+    if existing:
+        if (existing["payment_id"], existing["amount"], existing["note"]) == (payment_id, amount, note):
+            return existing["id"]
+        raise ValueError("此筆退款識別碼已被使用")
+    previous = db.execute("SELECT COALESCE(sum(amount),0) FROM refunds WHERE payment_id=?",
+                          (payment_id,)).fetchone()[0]
+    if previous + amount > payment["verified_amount"]:
+        raise ValueError("累計退款不得超過此付款單的實際入帳金額")
+    refund_id = secrets.token_hex(12)
+    db.execute("INSERT INTO refunds(id,payment_id,amount,bank_ref,recorded_at,note) VALUES(?,?,?,?,?,?)",
+               (refund_id, payment_id, amount, unique_ref, now, note))
+    event(db, identifier, "記錄已核對退款", now, f"{refund_id} · NT$ {amount}")
+    return refund_id
 
 
 def set_daily_code(db, day, mode, code):
@@ -438,7 +487,8 @@ def access_code(db, booking, now):
 
 def order_version(db, booking, now):
     code, note = access_code(db, booking, now)
-    revisions = [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
+    revisions = [("refund_total", refund_total(db, booking["id"]))]
+    revisions += [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
                  for p in payments(db, booking["id"])]
     checked_in = db.execute("SELECT count(*) FROM admission WHERE booking_id=? AND used=1",
                             (booking["id"],)).fetchone()[0]

@@ -56,6 +56,19 @@ py demo.py --open
 
 顧客資料、收款設定、每日密碼、匯款截圖及營運紀錄保存在本機 SQLite 資料庫 `demo.sqlite3`。Git 排除該資料庫及相關檔案。對外提供服務前須以安全的正式伺服器、HTTPS、備份、隱私及營運規則完成部署。測試伺服器限本機操作。
 
+## 資料庫備份與還原
+
+使用 SQLite 的一致性備份功能建立獨立快照，並檢查資料庫完整性及資料關聯。可在網站運行期間建立備份。請選擇有存取權限的本機資料夾，避免將含顧客資料、管理員雜湊密碼及門禁資訊的 SQLite 檔案放入公開儲存庫或共享資料夾。
+
+```cmd
+py maintenance.py backup demo.sqlite3 backups/zhuoyou-backup.sqlite3
+py maintenance.py verify backups/zhuoyou-backup.sqlite3
+py maintenance.py restore backups/zhuoyou-backup.sqlite3 backups/zhuoyou-restored.sqlite3
+py demo.py --database backups/zhuoyou-restored.sqlite3 --port 8001 --open
+```
+
+備份與還原皆須指定新檔名，已存在的資料庫會保留。還原後先從另一個本機連接埠檢查預約、付款及管理登入。確認資料完整後，再決定是否使用該檔案作為營運資料庫。備份包含敏感資料，請限制存取並依正式營運需求安排異地備份。
+
 ## 開發與測試
 
 ```cmd

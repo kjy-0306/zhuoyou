@@ -1,5 +1,6 @@
 """Run the Zhuoyou local booking and owner portal."""
 
+import argparse
 from collections import defaultdict, deque
 from datetime import datetime
 from email import policy
@@ -330,13 +331,15 @@ class Handler(BaseHTTPRequestHandler):
         return redirect("/admin", f"zhuoyou_admin={token}; Path=/admin; Max-Age=28800; HttpOnly; SameSite=Strict")
 
 
-def run_server(open_browser=False):
-    url = "http://127.0.0.1:8000"
-    setup()
+def run_server(open_browser=False, port=8000, database=None):
+    global DATABASE
+    if database is not None:
+        DATABASE = Path(database).expanduser().resolve()
+    url = f"http://127.0.0.1:{port}"
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        if open_browser:
+        if open_browser and database is None and port == 8000:
             try:
                 with urlopen(url, timeout=2) as response:
                     is_demo = "桌由".encode() in response.read()
@@ -347,6 +350,8 @@ def run_server(open_browser=False):
                 return
         raise
     with server:
+        setup()
+        url = f"http://127.0.0.1:{server.server_port}"
         print(f"顧客網站 {url}\n管理後台 {url}/admin", flush=True)
         if open_browser:
             webbrowser.open(url)
@@ -357,4 +362,11 @@ def run_server(open_browser=False):
 
 
 if __name__ == "__main__":
-    run_server(open_browser="--open" in sys.argv)
+    parser = argparse.ArgumentParser(description="啟動桌由本機測試網站")
+    parser.add_argument("--open", action="store_true", help="開啟瀏覽器")
+    parser.add_argument("--port", type=int, default=8000, help="本機連接埠（0 代表自動選擇）")
+    parser.add_argument("--database", type=Path, help="指定 SQLite 資料庫路徑")
+    args = parser.parse_args(sys.argv[1:])
+    if not 0 <= args.port <= 65535:
+        parser.error("連接埠須介於 0 與 65535")
+    run_server(open_browser=args.open, port=args.port, database=args.database)

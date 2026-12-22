@@ -198,6 +198,13 @@ def get_booking(db, identifier):
     return booking
 
 
+def daily_reservations(db, day_start, mode, now):
+    if mode not in ("test", "live", "legacy"):
+        raise ValueError("請選擇有效的營運模式")
+    return db.execute(f"""SELECT * FROM bookings WHERE mode=? AND starts<? AND ends>? AND {ACTIVE}
+        ORDER BY desk,starts,ends,created""", (mode, day_start + 86400, day_start, now)).fetchall()
+
+
 def new_payment(db, booking_id, kind, guests, amount, now, expires):
     identifier = secrets.token_hex(12)
     db.execute("""INSERT INTO payments(id,booking_id,kind,guests,amount,created,expires,status)

@@ -164,13 +164,14 @@ def payment_form(payment, booking, now):
 
 
 def payment_card(payment, booking, now):
+    virtual_account = ""
+    if booking["mode"] == "test" and store.test_payment_open(booking, payment, now):
+        virtual_account = f'<div class="notice test"><strong>測試虛擬帳號</strong><p class="preline">{e(store.test_virtual_account(payment["id"]))}</p><p>模擬金流用識別碼，無法實際匯款。系統收到經驗證的模擬付款通知後會自動更新訂單。</p></div>'
     labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
     content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
-    if booking["mode"] == "test" and store.test_payment_open(booking, payment, now):
-        content += f'<div class="notice test"><strong>測試虛擬帳號</strong><p class="preline">{e(store.test_virtual_account(payment["id"]))}</p><p>模擬金流用識別碼，無法實際匯款。系統收到經驗證的模擬付款通知後會自動更新訂單。</p></div>'
     if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
         content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
         if payment["review_note"]:
@@ -184,7 +185,7 @@ def payment_card(payment, booking, now):
             content += alert("模擬付款通知已確認，未發生實際匯款。", "test")
     elif payment["review_note"]:
         content += alert(payment["review_note"], "error")
-    return f'<section class="payment-card">{content}</section>'
+    return f'<section class="payment-card">{virtual_account}{content}</section>'
 
 
 def customer_refunds(db, booking, paid):

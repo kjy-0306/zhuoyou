@@ -1,0 +1,10 @@
+{
+  "name": "zhuoyou-acceptance",
+  "private": true,
+  "scripts": {
+    "test:browser": "node tests/browser_acceptance.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

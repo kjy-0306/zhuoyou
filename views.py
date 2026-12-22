@@ -165,7 +165,7 @@ def payment_card(payment, booking, now):
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
-    content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>{virtual_account}'
+    content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
     if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
         content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
         if payment["review_note"]:
@@ -179,7 +179,7 @@ def payment_card(payment, booking, now):
             content += alert("模擬付款通知已確認，未發生實際匯款。", "test")
     elif payment["review_note"]:
         content += alert(payment["review_note"], "error")
-    return f'<section class="payment-card">{content}</section>'
+    return f'<section class="payment-card">{virtual_account}{content}</section>'
 
 
 def booking_page(db, booking, now):

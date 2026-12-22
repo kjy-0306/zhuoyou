@@ -14,7 +14,7 @@ def money(value):
 
 def layout(content, title="一起開桌", admin=False):
     brand = '<a class="brand" href="/"><span class="brand-mark">桌</span><span>桌由<small>ZHUOYOU</small></span></a>'
-    navigation = ('<a href="/admin">營運總覽</a><a href="/admin/settings">營運設定</a><a href="/admin/codes">每日密碼</a><a href="/">顧客網站</a>'
+    navigation = ('<a href="/admin">營運總覽</a><a href="/admin/settings">營運設定</a><a href="/admin/codes">每日密碼</a><a href="/admin/password">變更管理密碼</a><a href="/">顧客網站</a>'
                   if admin else '<a href="/#booking">預約桌位</a><a href="/info">收費與店內資訊</a><a href="/lookup">查詢預約</a><a class="nav-cta" href="/#booking">立即開桌 <span>↗</span></a>')
     return f"""<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -236,13 +236,26 @@ def booking_page(db, booking, now):
       </aside></div></section>""", "我的預約")
 
 
-def admin_login(setup=False, message=""):
+def admin_login(setup=False, message="", minimum=6):
     title = "首次設定管理員" if setup else "店主管理登入"
-    return layout(f"""<section class="shell inner-page narrow"><div class="panel"><div class="kicker">OWNER PORTAL</div><h1>{title}</h1><p>{'請設定至少 12 個字元的管理密碼，密碼將以雜湊保存。' if setup else '管理預約、核對入帳、人數與每日入口密碼。'}</p>
+    hint = f"請設定至少 {minimum} 個字元的管理密碼，密碼將以雜湊保存。" if setup else "管理預約、核對入帳、人數與每日入口密碼。"
+    password_attrs = f'required minlength="{minimum}" maxlength="200" autocomplete="new-password"'
+    return layout(f"""<section class="shell inner-page narrow"><div class="panel"><div class="kicker">OWNER PORTAL</div><h1>{title}</h1><p>{hint}</p>
     {alert(message, "error") if message else ""}<form method="post" action="/admin/{'setup' if setup else 'login'}" class="stack">
-    {field("管理密碼", "password", "", "password", 'required minlength="12" maxlength="200" autocomplete="new-password"' if setup else 'required maxlength="200" autocomplete="current-password"')}
-    {field("再次輸入密碼", "confirm", "", "password", 'required minlength="12" maxlength="200" autocomplete="new-password"') if setup else ""}
+    {field("管理密碼", "password", "", "password", password_attrs if setup else 'required maxlength="200" autocomplete="current-password"')}
+    {field("再次輸入密碼", "confirm", "", "password", password_attrs) if setup else ""}
     <button class="btn primary full">{'建立管理帳號' if setup else '登入管理後台'} →</button></form></div></section>""", title)
+
+
+def admin_password(token, minimum):
+    attrs = f'required minlength="{minimum}" maxlength="200" autocomplete="new-password"'
+    return layout(f'''<section class="shell inner-page narrow"><div class="panel"><h1>變更管理密碼</h1>
+      <p>目前模式最低 {minimum} 個字元。啟用正式匯款前須使用至少 12 個字元的密碼。變更後請重新登入。</p>
+      <form method="post" action="/admin/password" class="stack">{csrf(token)}
+      {field("目前管理密碼", "current_password", "", "password", 'required maxlength="200" autocomplete="current-password"')}
+      {field("新管理密碼", "password", "", "password", attrs)}
+      {field("再次輸入新密碼", "confirm", "", "password", attrs)}
+      <button class="btn primary">儲存新密碼</button><a class="btn outline" href="/admin/settings">返回設定</a></form></div></section>''', "變更管理密碼", True)
 
 
 def admin_dashboard(db, token, now, selected="all"):

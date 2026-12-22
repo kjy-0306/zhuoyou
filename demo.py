@@ -292,7 +292,8 @@ class Handler(BaseHTTPRequestHandler):
                 return redirect("/admin", "zhuoyou_admin=; Path=/admin; Max-Age=0; HttpOnly; SameSite=Strict")
             return html(views.admin_password(csrf, store.admin_password_minimum(db)))
         if not post and not parts:
-            return html(views.admin_dashboard(db, csrf, now, values.get("filter", "all"), values.get("mode")))
+            return html(views.admin_dashboard(db, csrf, now, values.get("filter", "all"), values.get("mode"),
+                values.get("q", ""), values.get("day", ""), values.get("page", "1")))
         if parts == ["settings"]:
             if post:
                 store.save_settings(db, values)

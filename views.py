@@ -1,6 +1,8 @@
 """Server-rendered customer and owner experiences."""
 
 from html import escape
+import re
+from urllib.parse import urlencode
 import store
 
 
@@ -295,43 +297,90 @@ def dashboard_tab(href, label, selected):
     return f'<a href="{e(href)}"{active}>{e(label)}</a>'
 
 
-def admin_dashboard(db, token, now, selected="all", mode=None):
+def admin_dashboard(db, token, now, selected="all", mode=None, query="", day="", page="1"):
     cfg = store.settings(db)
     mode_labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
     mode = mode if mode in mode_labels else cfg["mode"]
-    filters = {"all": "全部", "review": "待核對", "mismatch": "人數異常"}
+    filters = {"all": "全部", "review": "待核對", "paid": "有效已付款", "mismatch": "人數異常",
+               "expired": "匯款逾期", "cancelled": "已取消"}
     selected = selected if selected in filters else "all"
-    rows = db.execute("SELECT * FROM bookings WHERE mode=? ORDER BY created DESC,starts DESC", (mode,)).fetchall()
-    review_rows = db.execute("""SELECT p.booking_id FROM payments p JOIN bookings b ON b.id=p.booking_id
-        WHERE p.status='review' AND b.mode=?""", (mode,)).fetchall()
-    reviews = {row["booking_id"] for row in review_rows}
-    mismatched = {row["id"] for row in rows if mode != "legacy" and row["state"] == "paid" and
-                  any(count is not None and count != row["guests"] for count in (row["observed_guests"], row["reported_guests"]))}
+    review_sql = "EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='review')"
+    paid_sql = "b.mode!='legacy' AND b.state='paid' AND b.ends>? AND COALESCE(b.checked_out,0)=0"
+    mismatch_sql = "b.mode!='legacy' AND b.state='paid' AND (b.observed_guests!=b.guests OR b.reported_guests!=b.guests)"
+    booking_counts = db.execute(f"""SELECT
+        COALESCE(sum(CASE WHEN {paid_sql} THEN 1 ELSE 0 END),0) AS paid,
+        COALESCE(sum(CASE WHEN {mismatch_sql} THEN 1 ELSE 0 END),0) AS mismatch
+        FROM bookings b WHERE b.mode=?""", (now, mode)).fetchone()
     counters = {
-        "review": len(review_rows),
-        "paid": sum(row["state"] == "paid" and row["ends"] > now and not row["checked_out"] for row in rows if mode != "legacy"),
-        "mismatch": len(mismatched),
+        "review": db.execute("""SELECT count(*) FROM payments p JOIN bookings b ON b.id=p.booking_id
+            WHERE p.status='review' AND b.mode=?""", (mode,)).fetchone()[0],
+        "paid": booking_counts["paid"],
+        "mismatch": booking_counts["mismatch"],
     }
     total = db.execute("""SELECT COALESCE(sum(p.verified_amount),0) FROM payments p JOIN bookings b ON b.id=p.booking_id
          WHERE p.status='confirmed' AND b.mode=?""", (mode,)).fetchone()[0]
-    mode_tabs = "".join(dashboard_tab(f"/admin?mode={key}", label, key == mode) for key, label in mode_labels.items())
-    status_tabs = "".join(dashboard_tab(f"/admin?mode={mode}&filter={key}", label, key == selected) for key, label in filters.items())
+    query = query.strip()
+    if len(query) > 100:
+        raise ValueError("搜尋內容最多 100 個字元")
+    condition = ["b.mode=?"]
+    parameters = [mode]
+    status_conditions = {"review": review_sql, "paid": paid_sql, "mismatch": mismatch_sql,
+                         "expired": "b.state='held' AND b.expires<=?", "cancelled": "b.state='cancelled'"}
+    if selected in status_conditions:
+        condition.append(status_conditions[selected])
+        if selected in ("paid", "expired"):
+            parameters.append(now)
+    if query:
+        phone_query = re.sub(r"[\s-]", "", query) or query
+        condition.append("(instr(lower(COALESCE(b.order_no,'')),lower(?))>0 OR instr(lower(b.customer_name),lower(?))>0 OR instr(b.phone,?)>0)")
+        parameters.extend((query, query, phone_query))
+    if day:
+        start = store.parse_time(day + "T00:00")
+        day = store.taipei_time(start, "%Y-%m-%d")
+        condition.extend(("b.starts<?", "b.ends>?"))
+        parameters.extend((start + 86400, start))
+    where = " AND ".join(condition)
+    count = db.execute(f"SELECT count(*) FROM bookings b WHERE {where}", parameters).fetchone()[0]
+    page_size = 30
+    last_page = max(1, (count + page_size - 1) // page_size)
+    try:
+        current_page = min(last_page, max(1, int(page)))
+    except (TypeError, ValueError):
+        current_page = 1
+    rows = db.execute(f"""SELECT b.*, {review_sql} AS has_review FROM bookings b WHERE {where}
+        ORDER BY b.created DESC,b.starts DESC,b.id DESC LIMIT ? OFFSET ?""",
+        (*parameters, page_size, (current_page - 1) * page_size)).fetchall()
+
+    def dashboard_url(view_mode=mode, view_filter=selected, view_page=1, clear=False):
+        params = {"mode": view_mode, "filter": view_filter}
+        if not clear and query:
+            params["q"] = query
+        if not clear and day:
+            params["day"] = day
+        if view_page > 1:
+            params["page"] = view_page
+        return "/admin?" + urlencode(params)
+
+    mode_tabs = "".join(dashboard_tab(dashboard_url(view_mode=key), label, key == mode) for key, label in mode_labels.items())
+    status_tabs = "".join(dashboard_tab(dashboard_url(view_filter=key), label, key == selected) for key, label in filters.items())
+    previous = f'<a class="btn outline mini" href="{e(dashboard_url(view_page=current_page - 1))}">← 上一頁</a>' if current_page > 1 else ""
+    following = f'<a class="btn outline mini" href="{e(dashboard_url(view_page=current_page + 1))}">下一頁 →</a>' if current_page < last_page else ""
     items = ""
     for row in rows:
-        if selected == "review" and row["id"] not in reviews:
-            continue
-        if selected == "mismatch" and row["id"] not in mismatched:
-            continue
         title, tone = status(row, now)
         actual = "—" if row["observed_guests"] is None else str(row["observed_guests"])
         paid_guests = row["guests"] if row["state"] == "paid" and row["mode"] != "legacy" else 0
         mode_label = {"test": "測試", "live": "正式", "legacy": "舊版"}[row["mode"]]
-        items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["id"] in reviews and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
+        items += f'''<tr><td><strong>{e(row["order_no"] or "舊版")}</strong><small>{e(row["customer_name"] or "測試資料")} · {e(row["phone"])} · {mode_label}</small></td><td>{store.taipei_time(row["starts"])}<small>第 {row["desk"]} 桌</small></td><td>{row["guests"]}／{paid_guests}／{actual}</td><td>{money(row["amount"])}</td><td>{badge(title,tone)}{badge("待核對", "amber") if row["has_review"] and row["state"]!="review" else ""}</td><td><a href="/admin/booking/{row["id"]}">查看 →</a></td></tr>'''
     return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><div class="kicker">OWNER PORTAL</div><h1>營運總覽</h1><p>{'測試營運' if cfg["mode"] == "test" else "正式匯款模式"} · {store.taipei_time(now)}</p></div>
     <form method="post" action="/admin/logout">{csrf(token)}<button class="btn outline">登出</button></form></div>
     {mode_notice(cfg["mode"])}<div class="section-title compact"><h2>目前檢視：{mode_labels[mode]}</h2><div class="tabs" role="group" aria-label="訂單資料模式">{mode_tabs}</div></div>
-    <div class="stats"><a class="stat" href="/admin?mode={mode}&amp;filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?mode={mode}&amp;filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
+    <div class="stats"><a class="stat" href="{e(dashboard_url(view_filter='review', clear=True))}"><span>待核對付款</span><strong>{counters["review"]}</strong></a><a class="stat" href="{e(dashboard_url(view_filter='paid', clear=True))}"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></a><a class="stat" href="{e(dashboard_url(view_filter='mismatch', clear=True))}"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
       <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs" role="group" aria-label="訂單狀態">{status_tabs}</div></div>
+      <form method="get" action="/admin" class="inline-form order-search"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="filter" value="{selected}">
+      {field("搜尋訂單", "q", query, "search", 'maxlength="100" placeholder="訂單編號、姓名或手機"')}{field("預約日期", "day", day, "date")}
+      <button class="btn primary">搜尋</button><a class="btn outline" href="{e(dashboard_url(clear=True))}">清除</a></form>
+      <div class="inline-form order-pagination"><span class="caption">共 {count} 筆 · 第 {current_page} / {last_page} 頁</span>{previous}{following}</div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
       <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section><section class="panel"><h3>款項紀錄</h3><p>按核對或退款記錄日期查看入帳、退款及其差額。</p><a class="btn outline" href="/admin/reconciliation">查看款項紀錄 →</a></section></div></div>""", "營運總覽", True)
 

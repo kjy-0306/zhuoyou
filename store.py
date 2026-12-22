@@ -298,9 +298,10 @@ def approve(db, identifier, payment_id, values, now):
         raise ValueError("入帳金額必須等於應收金額，請勿發放門禁")
     if not 4 <= len(reference) <= 100 or values.get("checked") != "yes":
         raise ValueError("請核對帳戶入帳紀錄、輸入唯一交易識別碼並勾選確認")
+    if db.execute("SELECT 1 FROM payment_exceptions WHERE bank_ref=?", (booking["mode"] + ":" + reference,)).fetchone():
+        raise ValueError("此筆入帳識別碼已記錄為異常款項")
     unique_ref = booking["mode"] + ":" + reference
-    if db.execute("SELECT 1 FROM payments WHERE bank_ref=? UNION ALL SELECT 1 FROM payment_exceptions WHERE bank_ref=?",
-                  (unique_ref, unique_ref)).fetchone():
+    if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
         raise ValueError("此筆入帳識別碼已被其他付款單使用")
     if payment["kind"] == "initial" and booking["state"] != "review":
         raise ValueError("預約狀態不符合付款核對")
@@ -409,6 +410,8 @@ def record_payment_exception(db, identifier, payment_id, values, now):
     if booking["mode"] not in ("test", "live") or booking["mode"] != settings(db)["mode"]:
         raise ValueError("請切換至此訂單的營運模式再記錄異常入帳")
     amount, reference, note = reconciliation_details(values, 10000000, "請輸入實際異常入帳金額")
+    if booking["mode"] == "test" and reference.startswith("SIMULATED:"):
+        raise ValueError("請使用獨立的測試異常入帳識別碼")
     unique_ref = booking["mode"] + ":" + reference
     if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
         raise ValueError("此筆入帳識別碼已被其他付款單使用")

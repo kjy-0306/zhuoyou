@@ -158,7 +158,8 @@ def payment_form(payment, booking, now):
 
 
 def payment_card(payment, booking, now):
-    labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消", "exception": "異常入帳待處理"}
+    labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
+    labels["exception"] = "異常入帳待處理"
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]

@@ -158,7 +158,7 @@ def payment_form(payment, booking, now):
 
 
 def payment_card(payment, booking, now):
-    labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
+    labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消", "exception": "異常入帳待處理"}
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
@@ -170,6 +170,8 @@ def payment_card(payment, booking, now):
         content += payment_form(payment, booking, now)
     elif state == "review":
         content += alert(f'已收到 NT$ {payment["reported_amount"]:,} 的匯款回報，末五碼 {payment["last_five"]}。店方確認實際入帳後會更新此頁。')
+    elif state == "exception":
+        content += alert("店方已記錄需另外處理的入帳款項，請聯絡客服確認後續安排。", "error")
     elif state == "confirmed":
         content += f'<p class="caption">核對時間 {store.taipei_time(payment["verified_at"])}</p>'
     elif payment["review_note"]:
@@ -189,12 +191,25 @@ def customer_refunds(db, booking, paid):
       <p class="caption">退款金額依店方確認的取消規則與實際退回款項為準。若有任何疑問，請聯絡客服。</p></section>'''
 
 
+def customer_exceptions(db, booking):
+    received, refunded = store.exception_totals(db, booking["id"])
+    if not received:
+        return ""
+    return f'''<section class="panel"><h3>異常款項處理紀錄</h3><dl class="summary-list">
+      <div><dt>店方已記錄異常入帳</dt><dd>{money(received)}</dd></div>
+      <div><dt>已記錄退回款項</dt><dd>{money(refunded)}</dd></div>
+      <div><dt>尚待處理的異常款項</dt><dd>{money(received-refunded)}</dd></div></dl>
+      <p class="caption">請聯絡客服確認退款或重新預約的安排。</p></section>'''
+
+
 def booking_page(db, booking, now):
     cfg = store.settings(db)
     identifier = booking["id"]
     path = f"/booking/{identifier}"
     label, color = status(booking, now)
     records = store.payments(db, identifier)
+    if booking["state"] in ("held", "review") and any(payment["status"] == "exception" for payment in records):
+        label, color = "款項待處理", "amber"
     code, message = store.access_code(db, booking, now)
     paid = sum(p["verified_amount"] or 0 for p in records if p["status"] == "confirmed")
     order_number = booking["order_no"] or "舊版訂單"
@@ -240,7 +255,7 @@ def booking_page(db, booking, now):
     <div class="booking-layout"><div class="stack">
       <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>依付款單金額匯款並回報，等待實際入帳確認。</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
       <section class="panel access-panel"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
-      {extra}{checkin}{customer_refunds(db, booking, paid)}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
+      {extra}{checkin}{customer_refunds(db, booking, paid)}{customer_exceptions(db, booking)}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
       <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
       <div class="total-box"><span>目前訂單總額</span><strong>{money(booking["amount"])}</strong></div>
       <button class="btn outline full copy" type="button" data-copy="{e(order_number)}">複製訂單編號</button>
@@ -327,12 +342,15 @@ def admin_reconciliation(db, now, day=None, mode=None):
     start = store.parse_time(day + "T00:00")
     date = store.taipei_time(start, "%Y-%m-%d")
     rows = store.reconciliation_records(db, mode, start)
+    pending = store.pending_payment_exceptions(db, mode)
+    pending_items = "".join(f'<div class="ticket"><span>{store.taipei_time(row["recorded_at"])} · {e(row["order_no"] or "—")}</span><strong>{money(row["remaining"])}</strong><a href="/admin/booking/{row["booking_id"]}">處理訂單 →</a></div>' for row in pending)
     received = sum(row["amount"] for row in rows if row["kind"] == "payment")
-    refunded = -sum(row["amount"] for row in rows if row["kind"] == "refund")
+    exceptions = sum(row["amount"] for row in rows if row["kind"] == "exception")
+    refunded = -sum(row["amount"] for row in rows if row["kind"] in ("refund", "exception_refund"))
     options = "".join(f'<option value="{key}" {"selected" if key == mode else ""}>{label}</option>' for key, label in labels.items())
     items = ""
     for row in rows:
-        label = "入帳核對" if row["kind"] == "payment" else "退款紀錄"
+        label = {"payment":"入帳核對", "refund":"退款紀錄", "exception":"異常入帳", "exception_refund":"異常款項退款"}[row["kind"]]
         items += f'''<tr><td>{store.taipei_time(row["at"])}</td><td>{label}</td><td>{money(row["amount"])}</td>
           <td>{e(row["bank_ref"])}</td><td><a href="/admin/booking/{row["booking_id"]}">{e(row["order_no"] or "舊版訂單")} →</a></td></tr>'''
     return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>款項紀錄</h1>
@@ -340,10 +358,53 @@ def admin_reconciliation(db, now, day=None, mode=None):
       <section class="panel"><form method="get" action="/admin/reconciliation" class="inline-form">
       {field("記錄日期", "day", date, "date", "required")}<label class="field"><span>訂單模式</span><select name="mode">{options}</select></label>
       <button class="btn primary">查看</button></form><p class="caption">按店方核對入帳或記錄退款的時間統計，可搭配銀行交易明細查核。</p></section>
-      <div class="stats"><div class="stat"><span>已核對入帳</span><strong>{money(received)}</strong></div>
-      <div class="stat"><span>已記錄退款</span><strong>{money(refunded)}</strong></div><div class="stat"><span>入帳扣除退款</span><strong>{money(received-refunded)}</strong></div></div>
+      <div class="stats"><div class="stat"><span>已核對預約入帳</span><strong>{money(received)}</strong></div>
+      <div class="stat"><span>異常入帳</span><strong>{money(exceptions)}</strong></div>
+      <div class="stat"><span>已記錄退款</span><strong>{money(refunded)}</strong></div><div class="stat"><span>全部入帳扣除退款</span><strong>{money(received+exceptions-refunded)}</strong></div></div>
       <section class="panel"><h2>當日款項明細</h2><div class="table-scroll"><table><thead><tr><th>記錄時間</th><th>種類</th><th>金額</th>
-      <th>交易識別碼</th><th>訂單</th></tr></thead><tbody>{items or '<tr><td colspan="5">當日無款項紀錄</td></tr>'}</tbody></table></div></section></section>''', "款項紀錄", True)
+      <th>交易識別碼</th><th>訂單</th></tr></thead><tbody>{items or '<tr><td colspan="5">當日無款項紀錄</td></tr>'}</tbody></table></div></section>
+      <section class="panel"><h2>尚待處理的異常款項</h2><p class="caption">此營運模式所有未退回的異常入帳 · {money(sum(row["remaining"] for row in pending))}</p>
+      {pending_items or '<p class="caption">目前無待處理異常款項</p>'}</section></section>''', "款項紀錄", True)
+
+
+def exception_form(path, token, amount, maximum, refund=False):
+    action = "退款" if refund else "入帳"
+    return f'''<form method="post" action="{path}" class="stack">{csrf(token)}<div class="form-grid">
+      {field(f"本次實際{action}金額", "amount", amount, "number", f'required min="1" max="{maximum}"')}
+      {field(f"{action}交易識別碼（唯一）", "bank_ref", "", "text", 'required minlength="4" maxlength="100"')}</div>
+      {textarea("款項處理備註", "reason", "", 'required maxlength="500"')}
+      <label class="checkbox"><input type="checkbox" name="checked" value="yes" required>我已核對實際{action}紀錄、交易對象及金額。</label>
+      <button class="btn outline">記錄異常{action}</button></form>'''
+
+
+def admin_exceptions(db, booking, token):
+    if booking["mode"] not in ("test", "live"):
+        return ""
+    payments = store.payments(db, booking["id"])
+    if not payments:
+        return ""
+    records = store.exception_records(db, booking["id"])
+    can_edit = booking["mode"] == store.settings(db)["mode"]
+    base = f'/admin/booking/{booking["id"]}'
+    cards = ""
+    for record in records:
+        remaining = record["amount"] - record["refunded"]
+        refund_rows = db.execute("SELECT * FROM exception_refunds WHERE exception_id=? ORDER BY recorded_at,id", (record["id"],)).fetchall()
+        history = "".join(f'<li>{store.taipei_time(row["recorded_at"])} · {money(row["amount"])} · {e(row["bank_ref"])} · {e(row["note"])}</li>' for row in refund_rows)
+        refund_form = exception_form(f'{base}/exception-refund/{record["id"]}', token, remaining, remaining, refund=True) if can_edit and remaining else ""
+        cards += f'''<div class="payment-card"><div class="payment-head"><h3>{money(record["amount"])}</h3>{badge("待處理" if remaining else "已退回", "amber" if remaining else "green")}</div>
+          <p>{store.taipei_time(record["recorded_at"])} · {e(record["bank_ref"])} · {e(record["note"])}</p>
+          <p>已記錄退款 {money(record["refunded"])} · 尚待處理 {money(remaining)}</p>{f'<ul>{history}</ul>' if history else ""}{refund_form}</div>'''
+    forms = ""
+    if can_edit:
+        for payment in payments:
+            kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
+            form = exception_form(f'{base}/exception/{payment["id"]}', token, payment["reported_amount"] or payment["amount"], 10000000)
+            forms += f'''<details class="panel"><summary>記錄異常入帳 · {kind} · 應收 {money(payment["amount"])} · {store.taipei_time(payment["created"])}</summary>{form}</details>'''
+    mode_hint = alert("請切換至此訂單的營運模式再記錄款項。", "error") if not can_edit else ""
+    return f'''<section class="panel"><h2>異常款項處理</h2>{mode_hint}
+      {alert("少匯、溢匯、重複實際轉帳或逾期入帳可在核對銀行紀錄後登記。異常款項需由店方另外處理退款及重新預約。")}
+      {cards}{forms}</section>'''
 
 
 def admin_refunds(db, booking, token):
@@ -389,7 +450,7 @@ def admin_booking(db, booking, token, now):
     cards = ""
     for p in store.payments(db, identifier):
         kind = "預約費用" if p["kind"] == "initial" else f'追加 {p["guests"]} 人'
-        card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消"}[p["status"]],"amber")}</div>'
+        card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消","exception":"異常待處理"}[p["status"]],"amber")}</div>'
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
         if p["status"] == "review":
@@ -414,7 +475,7 @@ def admin_booking(db, booking, token, now):
     if booking["state"] != "cancelled" and booking["mode"] != "legacy":
         cancel_form = f'<section class="panel"><h3>取消與款項處理</h3><p>確認實際款項與已告知顧客的退款處理後，記錄理由取消。已看過的共用門鎖密碼可能需要在實體設備更換。</p><form method="post" action="{base}/cancel" class="stack">{csrf(token)}{textarea("取消及款項處理備註","reason","","required maxlength=500")}<button class="btn outline">取消預約</button></form></section>'
     return layout(f"""<section class="shell inner-page admin-page"><div class="section-title"><div><h1>訂單 {e(booking["order_no"] or "舊版")}</h1><p>{badge(label,tone)} · {e(booking["mode"])}</p></div><a class="btn outline" href="/admin">返回訂單管理</a></div>
-    <div class="booking-layout"><div class="stack"><section class="panel"><h2>付款查核</h2>{cards or alert("舊版模擬紀錄，未產生正式付款單。")}</section><section class="panel"><h2>付款與入場紀錄</h2><ul class="audit">{records or '<li>尚無紀錄</li>'}</ul></section>{cancel_form}{admin_refunds(db, booking, token)}</div>
+    <div class="booking-layout"><div class="stack"><section class="panel"><h2>付款查核</h2>{cards or alert("舊版模擬紀錄，未產生正式付款單。")}</section><section class="panel"><h2>付款與入場紀錄</h2><ul class="audit">{records or '<li>尚無紀錄</li>'}</ul></section>{cancel_form}{admin_refunds(db, booking, token)}{admin_exceptions(db, booking, token)}</div>
     <div class="stack"><section class="panel"><h3>預約資訊</h3><dl class="summary-list"><div><dt>聯絡人</dt><dd>{e(booking["customer_name"])}</dd></div><div><dt>手機</dt><dd>{e(booking["phone"])}</dd></div><div><dt>LINE</dt><dd>{e(booking["contact"]) or "—"}</dd></div><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約</dt><dd>{store.taipei_time(booking["starts"])} 至 {store.taipei_time(booking["ends"])}</dd></div><div><dt>備註</dt><dd>{e(booking["notes"]) or "—"}</dd></div></dl><a class="btn outline" href="/booking/{identifier}">顧客訂單頁 →</a></section>
     <section class="panel"><h3>實到人數查核</h3><div class="attendance-stats"><div><span>已付人數</span><strong>{booking["guests"] if booking["state"]=="paid" and booking["mode"]!="legacy" else 0}</strong></div><div><span>顧客回報</span><strong>{booking["reported_guests"] if booking["reported_guests"] is not None else "—"}</strong></div><div><span>店方查核</span><strong>{actual if actual is not None else "—"}</strong></div></div>
     {alert("人數不一致，請聯絡顧客確認並補收應付費用。", "error") if mismatch else ""}<p class="caption">目前使用人工查核。後續可將監視器計數結果接入此紀錄。</p>{attendance_form}</section></div></div></section>""", "訂單管理", True)

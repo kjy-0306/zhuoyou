@@ -107,6 +107,65 @@ class RefundTests(unittest.TestCase):
             self.assertNotIn("DAY-TWO", page)
             self.assertNotIn(live, page)
 
+    def test_exception_receipt_reserves_reference_without_opening_admission(self):
+        with store.transaction(self.database) as db:
+            identifier = store.reserve(db, reservation_form(self.now), self.now)
+            payment = store.payments(db, identifier)[0]["id"]
+            store.report_transfer(db, identifier, payment, report_form(self.now, 150), PROOF, self.now)
+            version = store.order_version(db, store.get_booking(db, identifier), self.now)
+            form = self.refund_form(150, "EXCEPTION-IN")
+            deposit = store.record_payment_exception(db, identifier, payment, form, self.now)
+            self.assertEqual(deposit, store.record_payment_exception(db, identifier, payment, form, self.now))
+            booking = store.get_booking(db, identifier)
+            self.assertEqual(store.get_payment(db, identifier, payment)["status"], "exception")
+            self.assertIsNone(store.access_code(db, booking, self.now)[0])
+            self.assertNotEqual(version, store.order_version(db, booking, self.now))
+            customer = views.booking_page(db, booking, self.now)
+            self.assertIn("款項待處理", customer)
+            self.assertNotIn("EXCEPTION-IN", customer)
+            self.assertNotIn("匯款資訊（測試）", customer)
+            other = store.reserve(db, reservation_form(self.now, desk=2), self.now)
+            other_payment = store.payments(db, other)[0]["id"]
+            store.report_transfer(db, other, other_payment, report_form(self.now), PROOF, self.now)
+            with self.assertRaises(ValueError):
+                store.approve(db, other, other_payment, approval_form("EXCEPTION-IN"), self.now)
+            with self.assertRaises(ValueError):
+                store.approve(db, identifier, payment, approval_form("ANOTHER-IN"), self.now)
+            self.assertEqual(db.execute("SELECT count(*) FROM admission").fetchone()[0], 0)
+            refund = self.refund_form(100, "EXCEPTION-OUT")
+            refund_id = store.record_exception_refund(db, identifier, deposit, refund, self.now)
+            self.assertEqual(refund_id, store.record_exception_refund(db, identifier, deposit, refund, self.now))
+            with self.assertRaises(ValueError):
+                store.record_exception_refund(db, identifier, deposit, self.refund_form(51, "OVER-REFUND"), self.now)
+            self.assertEqual(store.pending_payment_exceptions(db, "test")[0]["remaining"], 50)
+            store.record_exception_refund(db, identifier, deposit, self.refund_form(50, "EXCEPTION-OUT-2"), self.now)
+            self.assertEqual(store.exception_totals(db, identifier), (150, 150))
+            self.assertEqual(store.pending_payment_exceptions(db, "test"), [])
+            self.assertIsNone(store.access_code(db, store.get_booking(db, identifier), self.now)[0])
+
+    def test_late_exception_cannot_revive_expired_hold_or_create_an_extra_ticket(self):
+        with store.transaction(self.database) as db:
+            form = reservation_form(self.now) | {"start": store.taipei_time(self.now+7200, "%Y-%m-%dT%H:%M")}
+            expired = store.reserve(db, form, self.now)
+            payment = store.payments(db, expired)[0]["id"]
+            late = self.now + 1801
+            replacement = store.reserve(db, form, late)
+            store.record_payment_exception(db, expired, payment, self.refund_form(200, "LATE-IN"), late)
+            self.assertEqual(store.get_booking(db, expired)["state"], "held")
+            self.assertLess(store.get_booking(db, expired)["expires"], late)
+            self.assertEqual(store.get_booking(db, replacement)["state"], "held")
+            booking_id, _ = self.paid_booking(db, desk=2)
+            store.add_guests(db, booking_id, 1, self.now)
+            extra = next(row["id"] for row in store.payments(db, booking_id) if row["kind"] == "extra")
+            deposit = store.record_payment_exception(db, booking_id, extra, self.refund_form(50, "EXTRA-IN"), self.now)
+            with self.assertRaises(ValueError):
+                store.add_guests(db, booking_id, 1, self.now)
+            store.record_exception_refund(db, booking_id, deposit, self.refund_form(50, "EXTRA-OUT"), self.now)
+            self.assertEqual(store.get_payment(db, booking_id, extra)["status"], "cancelled")
+            self.assertEqual(store.get_booking(db, booking_id)["guests"], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM admission WHERE booking_id=?", (booking_id,)).fetchone()[0], 2)
+            store.add_guests(db, booking_id, 1, self.now)
+
     def test_http_refund_requires_admin_csrf_and_hides_private_reference(self):
         with store.transaction(self.database) as db:
             booking_id, payment = self.paid_booking(db)
@@ -148,11 +207,19 @@ class RefundTests(unittest.TestCase):
             body = page.read().decode()
             self.assertIn("PRIVATE-REFUND-ID", body)
             self.assertIn("NT$ 150", body)
+        exception = self.refund_form(50, "PRIVATE-EXCEPTION") | {"csrf":csrf}
+        with owner.open(admin_url+f"/exception/{payment}", data=urlencode(exception).encode(), timeout=5) as page:
+            body = page.read().decode()
+            self.assertIn("PRIVATE-EXCEPTION", body)
+            exception_refund = re.search(r'action="(/admin/booking/[^/]+/exception-refund/[a-f0-9]+)"', body)[1]
+        with owner.open(base+exception_refund, data=urlencode(self.refund_form(50, "PRIVATE-EXCEPTION-REFUND") | {"csrf":csrf}).encode(), timeout=5) as page:
+            self.assertIn("PRIVATE-EXCEPTION-REFUND", page.read().decode())
         with urlopen(f"{base}/booking/{booking_id}", timeout=5) as page:
             body = page.read().decode()
             self.assertIn("店方已記錄退款", body)
             self.assertIn("NT$ 150", body)
             self.assertNotIn("PRIVATE-REFUND-ID", body)
+            self.assertNotIn("PRIVATE-EXCEPTION", body)
             self.assertNotIn('class="access-number"', body)
 
 

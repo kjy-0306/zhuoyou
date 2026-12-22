@@ -339,7 +339,7 @@ def run_server(open_browser=False, port=8000, database=None):
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        if open_browser and database is None and port == 8000:
+        if open_browser and database is None and port != 0:
             try:
                 with urlopen(url, timeout=2) as response:
                     is_demo = "桌由".encode() in response.read()

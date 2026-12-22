@@ -19,6 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 import webbrowser
 
+import matching
+import match_views
 import store
 import views
 import payment_simulator
@@ -148,6 +150,8 @@ class Handler(BaseHTTPRequestHandler):
                 back = f"/admin/booking/{parts[2]}" if len(parts) >= 3 and parts[1] == "booking" else "/admin"
             elif len(parts) >= 2 and parts[0] == "booking":
                 back = f"/booking/{parts[1]}"
+            elif parts[:1] == ["match"]:
+                back = "/match"
             else:
                 back = "/#booking"
             body = f'<section class="shell inner-page narrow"><div class="panel"><h1>請確認操作</h1>{views.alert(message, "error")}<a class="btn outline" href="{views.e(back)}">返回上一頁</a></div></section>'
@@ -162,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
             return json_response({"verified": True, "updated": updated, "mode": "test"})
         if not post and parts == [""]:
             return html(views.home(store.settings(db)))
+        if parts[:1] == ["match"]:
+            return self.match_route(db, parts[1:], post, values, now)
         if not post and parts == ["info"]:
             return html(views.info(store.settings(db)))
         if not post and parts == ["lookup"]:
@@ -179,7 +185,10 @@ class Handler(BaseHTTPRequestHandler):
         if post and parts == ["reserve"]:
             rate_limit("reserve", self.client_address[0], now, 25, 600)
             # The server receives the exact quoted amount and independently calculates it.
-            identifier = store.reserve(db, values, now)
+            if values.get("match_id") or values.get("match_token"):
+                identifier = matching.reserve_group(db, values, now)
+            else:
+                identifier = store.reserve(db, values, now)
             return redirect("/booking/" + identifier)
         if len(parts) >= 2 and parts[0] == "booking":
             identifier = parts[1]
@@ -207,6 +216,36 @@ class Handler(BaseHTTPRequestHandler):
             return redirect("/booking/" + identifier)
         # The original anonymous /pay and /door routes cannot authorize payment or admission.
         return html(views.layout('<section class="shell inner-page narrow"><h1>找不到頁面</h1><a href="/">返回首頁</a></section>'), 404)
+
+    def match_route(self, db, parts, post, values, now):
+        if not parts and not post:
+            return html(match_views.match_list(db, now, values.get("kind")))
+        if parts == ["create"] and post:
+            rate_limit("match-create", self.client_address[0], now, 12, 600)
+            group_id, token = matching.create_group(db, values, now)
+            return redirect(f"/match/{group_id}/manage/{token}")
+        if parts:
+            group_id = parts[0]
+            group = matching.get_group(db, group_id)
+            if len(parts) == 1 and not post:
+                return html(match_views.group_page(db, group, now))
+            if parts[1:] == ["join"] and post:
+                rate_limit("match-join", self.client_address[0], now, 20, 600)
+                token = matching.join_group(db, group_id, values, now)
+                return redirect(f"/match/{group_id}/manage/{token}")
+            if len(parts) >= 3 and parts[1] == "manage":
+                token = parts[2]
+                path = f"/match/{group_id}/manage/{token}"
+                if len(parts) == 3 and not post:
+                    member = matching.member_by_token(db, group_id, token)
+                    return html(match_views.group_page(db, group, now, member, token))
+                if parts[3:] == ["leave"] and post:
+                    matching.leave_group(db, group_id, token)
+                    return redirect(path)
+                if parts[3:] == ["reserve"] and not post:
+                    context = matching.booking_context(db, group_id, token, now)
+                    return html(views.home(store.settings(db), context))
+        return html(views.layout(views.alert("找不到揪團頁面", "error")), 404)
 
     def admin_route(self, db, parts, post, values, now):
         cookie = SimpleCookie()

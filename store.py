@@ -111,6 +111,16 @@ def setup(database):
             db.execute("ALTER TABLE admin ADD COLUMN live_ready INTEGER NOT NULL DEFAULT 1")
         db.execute("""CREATE TABLE IF NOT EXISTS admin_sessions (
             token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires INTEGER NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS match_groups (
+            id TEXT PRIMARY KEY, mode TEXT NOT NULL, kind TEXT NOT NULL,
+            game TEXT NOT NULL, note TEXT NOT NULL, target INTEGER NOT NULL,
+            starts INTEGER NOT NULL, expires INTEGER NOT NULL, created INTEGER NOT NULL,
+            closed INTEGER NOT NULL DEFAULT 0, booking_id TEXT REFERENCES bookings(id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS match_members (
+            group_id TEXT NOT NULL REFERENCES match_groups(id), token_hash TEXT PRIMARY KEY,
+            nickname TEXT NOT NULL, people INTEGER NOT NULL, role TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1, joined INTEGER NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS match_members_group ON match_members(group_id)")
 
 
 def settings(db):

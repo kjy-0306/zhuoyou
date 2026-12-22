@@ -100,6 +100,11 @@ def setup(database):
         db.execute("""CREATE TABLE IF NOT EXISTS daily_codes (
             day TEXT NOT NULL, mode TEXT NOT NULL, code TEXT NOT NULL,
             PRIMARY KEY(day, mode))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS table_blocks (
+            id TEXT PRIMARY KEY, desk INTEGER NOT NULL, mode TEXT NOT NULL,
+            starts INTEGER NOT NULL, ends INTEGER NOT NULL, reason TEXT NOT NULL,
+            created INTEGER NOT NULL, released_at INTEGER)""")
+        db.execute("CREATE INDEX IF NOT EXISTS table_blocks_mode_time ON table_blocks(mode,starts,ends)")
         db.execute("""CREATE TABLE IF NOT EXISTS audit (
             id INTEGER PRIMARY KEY, booking_id TEXT, event TEXT NOT NULL,
             at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '')""")
@@ -161,9 +166,22 @@ def availability(db, cfg, start, hours, guests, now):
         concurrent += delta
         peak = max(peak, concurrent)
     occupied = {booking["desk"] for booking in active}
-    return [{"desk": desk, "capacity": cap, "available": desk not in occupied and guests <= cap and peak <= SHOP_CAPACITY,
-             "reason": "人數超過桌位" if guests > cap else "已預約" if desk in occupied else "名額不足" if peak > SHOP_CAPACITY else "可預約"}
-            for desk, cap in TABLES.items()]
+    blocked = {row["desk"] for row in db.execute("""SELECT desk FROM table_blocks
+        WHERE mode=? AND starts<? AND ends>? AND released_at IS NULL""", (cfg["mode"], end, start))}
+    tables = []
+    for desk, capacity in TABLES.items():
+        if guests > capacity:
+            reason = "人數超過桌位"
+        elif desk in occupied:
+            reason = "已預約"
+        elif desk in blocked:
+            reason = "店方暫停開放"
+        elif peak > SHOP_CAPACITY:
+            reason = "名額不足"
+        else:
+            reason = "可預約"
+        tables.append({"desk": desk, "capacity": capacity, "available": reason == "可預約", "reason": reason})
+    return tables
 
 
 def get_booking(db, identifier):
@@ -171,6 +189,53 @@ def get_booking(db, identifier):
     if not booking:
         raise ValueError("查無此預約")
     return booking
+
+
+def daily_reservations(db, day_start, mode, now):
+    if mode not in ("test", "live", "legacy"):
+        raise ValueError("請選擇有效的營運模式")
+    return db.execute(f"""SELECT * FROM bookings WHERE mode=? AND starts<? AND ends>? AND {ACTIVE}
+        ORDER BY desk,starts,ends,created""", (mode, day_start + 86400, day_start, now)).fetchall()
+
+
+def daily_table_blocks(db, day_start, mode):
+    return db.execute("""SELECT * FROM table_blocks WHERE mode=? AND starts<? AND ends>?
+        AND released_at IS NULL ORDER BY desk,starts""", (mode, day_start + 86400, day_start)).fetchall()
+
+
+def create_table_block(db, values, now):
+    mode = values.get("mode", "")
+    if mode not in ("test", "live") or mode != settings(db)["mode"]:
+        raise ValueError("請切換至對應營運模式再設定桌位暫停")
+    desk = number(values.get("desk"), 1, len(TABLES), "請選擇有效桌位")
+    starts = parse_time(values.get("starts", ""))
+    ends = parse_time(values.get("ends", ""))
+    reason = values.get("reason", "").strip()
+    if starts < now - 60 or not starts < ends or ends <= now or ends > now + 90 * 86400:
+        raise ValueError("請選擇現在或未來 90 天內的有效暫停時段")
+    if not 1 <= len(reason) <= 200:
+        raise ValueError("請填寫暫停原因，最多 200 字")
+    booked = db.execute(f"""SELECT 1 FROM bookings WHERE mode=? AND desk=? AND starts<? AND ends>?
+        AND {ACTIVE} LIMIT 1""", (mode, desk, ends, starts, now)).fetchone()
+    if booked:
+        raise ValueError("此時段已有預約，請先處理既有訂單")
+    overlap = db.execute("""SELECT 1 FROM table_blocks WHERE mode=? AND desk=? AND starts<? AND ends>?
+        AND released_at IS NULL LIMIT 1""", (mode, desk, ends, starts)).fetchone()
+    if overlap:
+        raise ValueError("此桌位已有重疊的暫停時段")
+    identifier = secrets.token_hex(12)
+    db.execute("INSERT INTO table_blocks(id,desk,mode,starts,ends,reason,created) VALUES(?,?,?,?,?,?,?)",
+               (identifier, desk, mode, starts, ends, reason, now))
+    return identifier
+
+
+def release_table_block(db, identifier, now):
+    block = db.execute("SELECT * FROM table_blocks WHERE id=?", (identifier,)).fetchone()
+    if not block or block["mode"] != settings(db)["mode"]:
+        raise ValueError("找不到此營運模式的桌位暫停紀錄")
+    if block["released_at"] is None and block["ends"] > now:
+        db.execute("UPDATE table_blocks SET released_at=? WHERE id=?", (now, identifier))
+    return block
 
 
 def new_payment(db, booking_id, kind, guests, amount, now, expires):

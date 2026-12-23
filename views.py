@@ -151,7 +151,8 @@ def payment_form(payment, booking, now, *, late=False):
     action = f'/booking/{booking["id"]}/{route}/{payment["id"]}'
     transfer_time = "" if late else store.taipei_time(now, "%Y-%m-%dT%H:%M")
     submit_label = "補登逾期匯款憑證" if late else "送出匯款資料，等待核對 →"
-    return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
+    late_action = "" if late else f' data-late-action="/booking/{booking["id"]}/late-report/{payment["id"]}"'
+    return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form"{late_action}>
       <div class="form-grid">
       {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
@@ -174,7 +175,7 @@ def payment_card(payment, booking, now):
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now)
     elif store.can_report_late(booking, payment, now):
-        content += alert("付款期限已結束，請停止匯款。若先前已轉帳，可補登原始憑證，店方將另行核對款項並安排後續處理。")
+        content += alert("付款期限已過，請停止匯款。若先前已轉帳，可補登原始憑證，店方將另行核對款項並安排後續處理。")
         if payment["review_note"]:
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now, late=True)

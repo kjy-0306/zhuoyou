@@ -778,7 +778,7 @@ def record_refund(db, identifier, payment_id, values, now):
 def set_daily_code(db, day, mode, code):
     require_operating_mode(db, mode)
     try:
-        datetime.strptime(day, "%Y-%m-%d")
+        day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
     except ValueError:
         raise ValueError("請輸入有效日期")
     if mode not in ("test", "live") or not re.fullmatch(r"[0-9]{4,12}#?", code):

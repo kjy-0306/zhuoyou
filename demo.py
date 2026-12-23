@@ -176,7 +176,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post and len(parts) == 2:
                 return html(views.booking_page(db, booking, now))
             if not post and parts[2:] == ["status"]:
-                return json_response({"version": store.order_version(db, booking, now)})
+                return json_response({"version": store.order_version(db, booking, now),
+                                      "payment_countdowns": store.payment_countdowns(db, booking, now)})
             if post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now)
             elif post and len(parts) == 4 and parts[2] == "report":

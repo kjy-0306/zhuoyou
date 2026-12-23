@@ -163,8 +163,11 @@ def payment_card(payment, booking, now):
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
     content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
+    seconds = store.payment_seconds_remaining(booking, payment, now)
     if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
         content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
+        if seconds:
+            content += payment_countdown(payment, seconds)
         if payment["review_note"]:
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now)
@@ -172,9 +175,18 @@ def payment_card(payment, booking, now):
         content += alert(f'已收到 NT$ {payment["reported_amount"]:,} 的匯款回報，末五碼 {payment["last_five"]}。店方確認實際入帳後會更新此頁。')
     elif state == "confirmed":
         content += f'<p class="caption">核對時間 {store.taipei_time(payment["verified_at"])}</p>'
+    elif state in ("awaiting", "rejected") and payment["expires"] <= now:
+        content += alert("付款期限已過，請勿再次匯款。如已匯款，請保留憑證及訂單編號並聯絡客服。", "error")
     elif payment["review_note"]:
         content += alert(payment["review_note"], "error")
     return f'<section class="payment-card">{content}</section>'
+
+
+def payment_countdown(payment, seconds):
+    minutes, remainder = divmod(seconds, 60)
+    return (f'<p class="notice payment-countdown" data-payment-id="{e(payment["id"])}" '
+            f'data-seconds="{seconds}">付款回報剩餘時間 <strong>{minutes:02d}:{remainder:02d}</strong>'
+            '<span class="payment-expired" hidden> · 請停止匯款。若已匯款，請保留憑證並聯絡客服或重新整理確認。</span></p>')
 
 
 def booking_page(db, booking, now):
@@ -190,7 +202,7 @@ def booking_page(db, booking, now):
     steps = "".join(f'<div class="timeline-step {"done" if done else ""}"><span>{i}</span>{title}</div>'
                     for i, title, done in ((1, "預約建立", True), (2, "匯款回報", booking["state"] in ("review", "paid")), (3, "入帳核對", booking["state"] == "paid"), (4, "當日入場", bool(code))))
     bank = ""
-    if any(p["status"] in ("awaiting", "rejected") and p["expires"] > now for p in records) and booking["state"] != "cancelled":
+    if any(store.payment_seconds_remaining(booking, payment, now) for payment in records):
         if booking["mode"] == "test":
             bank = f"""<section class="bank-card"><div class="kicker">BANK TRANSFER</div><h3>匯款資訊（測試）</h3>
             <dl class="summary-list"><div><dt>銀行／代碼</dt><dd>待店主設定</dd></div><div><dt>收款戶名</dt><dd>待店主設定</dd></div><div><dt>收款帳號</dt><dd>測試模式，無實際帳號</dd></div></dl>
@@ -222,7 +234,7 @@ def booking_page(db, booking, now):
     access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'
     cancel_form = (f'<form method="post" action="{path}/cancel"><button class="btn outline full">取消尚未匯款的預約</button></form>'
                    if booking["state"] == "held" and all(p["status"] == "awaiting" for p in records) and booking["expires"] > now else "")
-    return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
+    return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}" data-access-seconds="{max(0, booking["ends"] - now) if code else 0}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
     <div id="order-update" aria-live="polite"></div>
     {mode_notice(booking["mode"])}<div class="timeline">{steps}</div>
     <div class="booking-layout"><div class="stack">

@@ -166,6 +166,25 @@ def availability(db, cfg, start, hours, guests, now):
             for desk, cap in TABLES.items()]
 
 
+def day_availability(db, cfg, day, hours, guests, now):
+    day_start = parse_time(day + "T00:00")
+    hours = number(hours, 1, int(cfg["max_hours"]), "請選擇有效預約時數")
+    guests = number(guests, 1, max(TABLES.values()), "每桌最多四位")
+    latest = now + 90 * 86400
+    if day_start + 86400 <= now or day_start > latest:
+        raise ValueError("請選擇未來 90 天內的預約日期")
+    slots = []
+    for offset in range(0, 86400, 1800):
+        starts = day_start + offset
+        available = 0
+        reason = "已過" if starts <= now else "超出範圍"
+        if now < starts <= latest:
+            available = sum(table["available"] for table in availability(db, cfg, starts, hours, guests, now))
+            reason = "可預約" if available else "無空桌"
+        slots.append({"time": taipei_time(starts, "%H:%M"), "available": available, "reason": reason})
+    return slots
+
+
 def get_booking(db, identifier):
     booking = db.execute("SELECT * FROM bookings WHERE id=?", (identifier,)).fetchone()
     if not booking:

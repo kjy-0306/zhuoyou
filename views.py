@@ -83,6 +83,11 @@ def home(cfg):
             <label class="field"><span>入場人數</span><div class="quantity"><button type="button" id="minus" aria-label="減少人數">−</button>
             <input name="guests" id="guests" type="number" value="2" min="1" max="4" required><button type="button" id="plus" aria-label="增加人數">+</button></div></label>
           </div><input type="hidden" name="start" id="start">
+          <details class="day-slot-panel" id="day-slot-panel"><summary>查看當天每半小時的空檔</summary>
+            <div class="day-slot-header"><p id="day-slot-note" class="caption" role="status">展開查詢當天空桌。</p>
+            <button type="button" id="refresh-day-slots" class="btn outline mini">重查空檔</button></div>
+            <div id="day-slots" class="day-slots" role="group" aria-label="可選預約開始時間"></div>
+          </details>
           <div class="divider"></div><div class="panel-title"><span class="step-index">2</span><div><h3>選擇空桌</h3><p id="availability-note">依預約時段即時更新</p></div></div>
           <div class="table-grid">{tables}</div>
           <div class="divider"></div><div class="panel-title"><span class="step-index">3</span><div><h3>留下聯絡資料</h3><p>店方用於訂單確認及入場聯繫</p></div></div>

@@ -323,6 +323,12 @@ def booking_page(db, booking, now):
                 {ticket_list}{checkout_form}</section>"""
             if booking["observed_guests"] is not None and booking["observed_guests"] > booking["guests"]:
                 checkin = alert(f'店方核對實到 {booking["observed_guests"]} 人，已付 {booking["guests"]} 人。請先為差額人數補款。', "error") + checkin
+        elif booking["checked_out"]:
+            checkin = f'<section class="panel"><h3>已回報離場</h3><p>回報時間 {store.taipei_time(booking["checked_out"])}</p></section>'
+        elif now >= booking["ends"]:
+            checkin = f"""<section class="panel"><h3>離場回報</h3><p>預約時段已結束。離開店面後，請完成離場回報。</p>
+              <form method="post" action="{path}/checkout" class="stack"><label class="checkbox"><input type="checkbox" name="cleaned" value="yes" required>我已整理桌面，依店內指示處理燈光、冷氣與物品。</label>
+              <button class="btn outline">回報離場</button></form></section>"""
     access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'
     cancel_form = (f'<form method="post" action="{path}/cancel"><button class="btn outline full">取消尚未匯款的預約</button></form>'
                    if booking["state"] == "held" and all(p["status"] == "awaiting" for p in records) and booking["expires"] > now else "")

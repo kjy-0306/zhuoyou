@@ -167,7 +167,8 @@ def payment_form(payment, booking, now, *, late=False):
     transfer_time = "" if late else latest_transfer
     transfer_attrs = f'required max="{latest_transfer}"' if booking["checked_out"] and not late else "required"
     submit_label = "補登逾期匯款憑證" if late else "送出匯款資料，等待核對 →"
-    return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
+    late_action = "" if late else f' data-late-action="/booking/{booking["id"]}/late-report/{payment["id"]}"'
+    return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form"{late_action}>
       <div class="form-grid">
       {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}

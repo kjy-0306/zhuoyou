@@ -205,8 +205,11 @@ class Handler(BaseHTTPRequestHandler):
             if not post and len(parts) == 2:
                 return html(views.booking_page(db, booking, now))
             if not post and parts[2:] == ["status"]:
+                late_reportable = [payment["id"] for payment in store.payments(db, identifier)
+                                   if store.can_report_late(booking, payment, now)]
                 return json_response({"version": store.order_version(db, booking, now),
-                                      "payment_countdowns": store.payment_countdowns(db, booking, now)})
+                                      "payment_countdowns": store.payment_countdowns(db, booking, now),
+                                      "late_reportable": late_reportable})
             if post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now)
             elif post and len(parts) == 4 and parts[2] in ("report", "late-report"):

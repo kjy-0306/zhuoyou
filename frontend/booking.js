@@ -230,6 +230,7 @@ if (orderPage) {
         element,
         deadline: initialTime + Number(element.dataset.seconds) * 1000,
         card: element.closest(".payment-card"),
+        lateAllowed: false,
     }));
     const bankCard = orderPage.querySelector(".bank-card");
     const updateArea = document.getElementById("order-update");
@@ -254,7 +255,19 @@ if (orderPage) {
             countdown.element.querySelector("strong").textContent = minutes + ":" + seconds;
             countdown.element.classList.toggle("error", expired);
             countdown.element.querySelector(".payment-expired").hidden = !expired;
-            countdown.card.querySelector(".transfer-form button").disabled = expired;
+            const form = countdown.card.querySelector(".transfer-form");
+            form.querySelector("button").disabled = expired;
+            let lateSubmit = form.querySelector("[data-late-submit]");
+            if (expired && countdown.lateAllowed && form.dataset.lateAction && !lateSubmit) {
+                lateSubmit = document.createElement("button");
+                lateSubmit.type = "submit";
+                lateSubmit.className = "btn outline full";
+                lateSubmit.dataset.lateSubmit = "";
+                lateSubmit.formAction = form.dataset.lateAction;
+                lateSubmit.textContent = "補登逾期匯款憑證";
+                form.append(lateSubmit);
+            }
+            if (lateSubmit) lateSubmit.hidden = !expired || !countdown.lateAllowed;
             const instructions = countdown.card.querySelector("[data-payment-instructions]");
             if (instructions) instructions.hidden = expired;
             hasActivePayment ||= !expired;
@@ -273,6 +286,7 @@ if (orderPage) {
             const observedAt = performance.now();
             for (const countdown of countdowns) {
                 countdown.deadline = observedAt + (result.payment_countdowns[countdown.element.dataset.paymentId] || 0) * 1000;
+                countdown.lateAllowed = (result.late_reportable || []).includes(countdown.element.dataset.paymentId);
             }
             updateCountdowns();
             if (result.version === orderPage.dataset.orderVersion) return;

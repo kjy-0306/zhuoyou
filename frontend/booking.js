@@ -32,7 +32,7 @@ if (reservation) {
     // A paid order may suggest an adjacent slot; availability and quote checks still apply.
     const suggestion = new URLSearchParams(location.search);
     const suggestedStart = suggestion.get("next_start");
-    if (suggestedStart && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(suggestedStart) &&
+    if (!reservation.dataset.matchGuests && suggestedStart && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(suggestedStart) &&
         Date.parse(suggestedStart + ":00+08:00") > Date.now()) {
         date.value = suggestedStart.slice(0, 10);
         time.value = suggestedStart.slice(11);

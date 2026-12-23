@@ -231,7 +231,6 @@ async function nextSlotFlow({ browser, base, day }) {
     await guest.waitForFunction(() => document.querySelector('label[data-desk="1"] input').disabled, undefined, { timeout: 15000 });
     assert.equal(await guest.locator('#reserve-button').isDisabled(), true);
     await guest.locator('label[data-desk="2"]').click();
-    await guest.locator('#date').click();
     const adjacent = await completeReservation(guest);
     assert.notEqual(adjacent, original);
     assert.equal(await guest.locator('.access-number').count(), 0);

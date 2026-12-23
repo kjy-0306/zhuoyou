@@ -167,7 +167,7 @@ if (orderPage) {
                 lateSubmit.textContent = "補登逾期匯款憑證";
                 form.append(lateSubmit);
             }
-            if (lateSubmit) lateSubmit.hidden = !expired || !countdown.lateAllowed;
+            if (lateSubmit && (!expired || !countdown.lateAllowed)) lateSubmit.remove();
             const instructions = countdown.card.querySelector("[data-payment-instructions]");
             if (instructions) instructions.hidden = expired;
             hasActivePayment ||= !expired;

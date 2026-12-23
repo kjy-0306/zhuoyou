@@ -12,9 +12,14 @@ if (reservation) {
     const availabilityNote = document.getElementById("availability-note");
     const amountLabel = document.getElementById("quote-amount");
     const breakdown = document.getElementById("quote-breakdown");
+    const dayPanel = document.getElementById("day-slot-panel");
+    const daySlots = document.getElementById("day-slots");
+    const dayNote = document.getElementById("day-slot-note");
     let rate = Number(reservation.dataset.rate);
     let revision = 0;
     let available = false;
+    let checkingAvailability = false;
+    let dayRevision = 0;
 
     function taipeiParts(timestamp) {
         return Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -54,18 +59,67 @@ if (reservation) {
             breakdown.textContent = "請選擇有效人數";
         }
         submit.disabled = !available || !selected || !quote.value;
+        for (const button of daySlots.querySelectorAll("button[data-time]")) {
+            button.setAttribute("aria-pressed", String(button.dataset.time === time.value));
+        }
     }
 
-    async function checkAvailability() {
-        const requestId = ++revision;
-        available = false;
-        start.value = date.value && time.value ? date.value + "T" + time.value : "";
-        updateSummary();
-        if (!start.value || !guests.validity.valid) {
-            availabilityNote.textContent = "請先填寫有效日期、時間和人數。";
+    async function refreshDaySlots() {
+        if (!dayPanel.open || dayPanel.hidden) return;
+        const requestId = ++dayRevision;
+        daySlots.replaceChildren();
+        if (!date.value || !guests.validity.valid) {
+            dayNote.textContent = "請先選擇有效日期及人數。";
             return;
         }
-        availabilityNote.textContent = "正在確認空桌…";
+        dayNote.textContent = "正在確認當天空檔…";
+        try {
+            const query = new URLSearchParams({day: date.value, hours: hours.value, guests: guests.value});
+            const response = await fetch("/api/day-availability?" + query.toString(), {cache: "no-store"});
+            const result = await response.json();
+            if (requestId !== dayRevision) return;
+            if (!response.ok) throw new Error(result.error || "查詢失敗");
+            for (const slot of result.slots) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "day-slot";
+                button.dataset.time = slot.time;
+                button.disabled = !slot.available;
+                button.setAttribute("aria-pressed", String(slot.time === time.value));
+                const label = document.createElement("strong");
+                label.textContent = slot.time;
+                const count = document.createElement("small");
+                count.textContent = slot.available ? slot.available + " 張空桌" : slot.reason;
+                button.append(label, count);
+                button.addEventListener("click", () => {
+                    time.value = slot.time;
+                    checkAvailability();
+                });
+                daySlots.append(button);
+            }
+            const availableSlots = result.slots.filter(slot => slot.available).length;
+            dayNote.textContent = availableSlots ? availableSlots + " 個時段可選，選取時會再次確認。" : "當天沒有符合條件的空檔。";
+        } catch (error) {
+            if (requestId === dayRevision) dayNote.textContent = error.message || "暫時無法查詢，請稍後重試。";
+        }
+    }
+
+    async function checkAvailability(background = false) {
+        const requestId = ++revision;
+        start.value = date.value && time.value ? date.value + "T" + time.value : "";
+        if (!background) {
+            available = false;
+            updateSummary();
+        }
+        if (!start.value || !guests.validity.valid) {
+            available = false;
+            checkingAvailability = false;
+            availabilityNote.textContent = "請先填寫有效日期、時間和人數。";
+            updateSummary();
+            return;
+        }
+        checkingAvailability = true;
+        if (!background) availabilityNote.textContent = "正在確認空桌…";
         try {
             const query = new URLSearchParams({start: start.value, hours: hours.value, guests: guests.value});
             const response = await fetch("/api/availability?" + query.toString(), {cache: "no-store"});
@@ -85,25 +139,41 @@ if (reservation) {
             available = count > 0;
         } catch (error) {
             if (requestId !== revision) return;
+            available = false;
             availabilityNote.textContent = error.message || "暫時無法查詢空桌。";
             optionCards.forEach(card => {
                 card.querySelector("input").disabled = true;
                 card.querySelector("input").checked = false;
                 card.querySelector(".table-status").textContent = "請重查";
             });
+        } finally {
+            if (requestId === revision) checkingAvailability = false;
         }
         updateSummary();
     }
 
-    [date, time, hours, guests].forEach(control => control.addEventListener("change", checkAvailability));
-    guests.addEventListener("input", checkAvailability);
+    [date, time, hours, guests].forEach(control => control.addEventListener("change", () => checkAvailability()));
+    [date, hours, guests].forEach(control => control.addEventListener("change", refreshDaySlots));
+    dayPanel.addEventListener("toggle", refreshDaySlots);
+    document.getElementById("refresh-day-slots").addEventListener("click", refreshDaySlots);
+    if (time.readOnly) dayPanel.hidden = true;
+    guests.addEventListener("input", () => checkAvailability());
+    guests.addEventListener("input", refreshDaySlots);
     for (const [button, change] of [["minus", -1], ["plus", 1]]) {
         document.getElementById(button).addEventListener("click", () => {
             guests.value = String(Math.max(1, Math.min(4, Number(guests.value || 1) + change)));
             checkAvailability();
+            refreshDaySlots();
         });
     }
     optionCards.forEach(card => card.querySelector("input").addEventListener("change", updateSummary));
+    function refreshTables() {
+        if (!document.hidden && !checkingAvailability && start.value && guests.validity.valid) {
+            checkAvailability(true);
+        }
+    }
+    setInterval(refreshTables, 5000);
+    document.addEventListener("visibilitychange", refreshTables);
     checkAvailability();
 }
 

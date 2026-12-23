@@ -219,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
                     return html(views.admin_login(message=str(exc)), 403)
             return html(views.admin_login(), 403 if post else 200)
         csrf = session["csrf"]
-        if post and not hmac.compare_digest(values.get("csrf", ""), csrf):
+        if post and not hmac.compare_digest(values.get("csrf", "").encode("utf-8"), csrf.encode("utf-8")):
             raise ValueError("表單驗證失效，請重新載入管理頁")
         if post and parts == ["logout"]:
             db.execute("DELETE FROM admin_sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))

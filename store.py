@@ -150,6 +150,11 @@ def settings(db):
     return DEFAULTS | dict(db.execute("SELECT key,value FROM settings").fetchall())
 
 
+def require_operating_mode(db, mode):
+    if mode not in ("test", "live") or mode != settings(db)["mode"]:
+        raise ValueError("請切換至對應的營運模式再進行管理操作")
+
+
 def number(value, minimum, maximum, message):
     try:
         value = int(value)
@@ -428,6 +433,7 @@ def issue_tickets(db, booking_id, guests):
 
 def approve(db, identifier, payment_id, values, now):
     booking = get_booking(db, identifier)
+    require_operating_mode(db, booking["mode"])
     payment = get_payment(db, identifier, payment_id)
     if payment["status"] != "review" or booking["state"] == "cancelled" or booking["mode"] == "legacy":
         raise ValueError("此付款單目前無法確認")
@@ -505,6 +511,7 @@ def confirm_test_notification(db, payment_id, account, amount, reference, now):
 
 def reject(db, identifier, payment_id, reason, now):
     booking = get_booking(db, identifier)
+    require_operating_mode(db, booking["mode"])
     payment = get_payment(db, identifier, payment_id)
     if payment["status"] not in ("review", "late_review") or not 1 <= len(reason.strip()) <= 500:
         raise ValueError("請填寫核對未通過的原因")
@@ -544,6 +551,8 @@ def cancel(db, identifier, now, admin=False, reason=""):
         return
     if booking["mode"] == "legacy":
         raise ValueError("舊版訂單僅供查閱")
+    if admin:
+        require_operating_mode(db, booking["mode"])
     if not admin and (booking["state"] != "held" or db.execute(
             "SELECT 1 FROM payments WHERE booking_id=? AND status!='awaiting'", (identifier,)).fetchone()):
         raise ValueError("已回報轉帳或完成付款，請聯絡客服辦理取消")
@@ -704,6 +713,7 @@ def record_refund(db, identifier, payment_id, values, now):
 
 
 def set_daily_code(db, day, mode, code):
+    require_operating_mode(db, mode)
     try:
         datetime.strptime(day, "%Y-%m-%d")
     except ValueError:
@@ -746,6 +756,8 @@ def order_version(db, booking, now):
 
 def record_attendance(db, identifier, count, note, now, observed):
     booking = get_booking(db, identifier)
+    if observed:
+        require_operating_mode(db, booking["mode"])
     if booking["state"] != "paid" or booking["mode"] == "legacy":
         raise ValueError("需完成付款才可回報入場")
     if observed and now < booking["starts"] - 900:

@@ -314,9 +314,15 @@ class BookingTests(unittest.TestCase):
             csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
         with owner.open(admin_url + "/proof/" + payment, timeout=5) as page:
             self.assertEqual(page.read(), PROOF)
-        with self.assertRaises(HTTPError) as invalid_csrf:
-            post(admin_url + "/approve/" + payment, approval_form("HTTP-1"), owner)
-        invalid_csrf.exception.close()
+        for invalid_fields in ({}, {"csrf": "invalid"}, {"csrf": "無效"}):
+            with self.subTest(invalid_fields=invalid_fields):
+                with self.assertRaises(HTTPError) as invalid_csrf:
+                    post(admin_url + "/approve/" + payment, approval_form("HTTP-1") | invalid_fields, owner)
+                with invalid_csrf.exception as response:
+                    self.assertEqual(response.code, 400)
+                    self.assertIn("表單驗證失效", response.read().decode())
+                with store.transaction(self.database) as db:
+                    self.assertEqual(store.get_payment(db, identifier, payment)["status"], "review")
         with post(admin_url + "/approve/" + payment, approval_form("HTTP-1") | {"csrf": csrf}, owner) as page:
             self.assertIn("已確認", page.read().decode())
         with urlopen(booking_url, timeout=5) as page:

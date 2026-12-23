@@ -209,7 +209,7 @@ def booking_page(db, booking, now):
             if remaining:
                 extra = f"""<section class="panel"><h3>增加入場人數</h3><p>原時段依每位完整預約時數計價，追加付款核對後才增加已付人數。</p>
                 <form class="inline-form" method="post" action="{path}/extra">{field("追加人數", "count", 1, "number", f'required min="1" max="{remaining}"')}<button class="btn outline">建立追加付款單</button></form></section>"""
-            if now >= booking["starts"] - 900 and store.taipei_time(now, "%Y-%m-%d") >= store.taipei_time(booking["starts"], "%Y-%m-%d"):
+            if store.can_report_attendance(booking, now):
                 tickets = db.execute("SELECT pin,used FROM admission WHERE booking_id=? ORDER BY rowid", (identifier,)).fetchall()
                 ticket_list = "".join(f'<div class="ticket"><span>第 {index} 位</span><strong>{e(ticket["pin"])}</strong>'
                                       + ('<span class="badge green">已報到</span>' if ticket["used"] else f'<form method="post" action="{path}/ticket"><input type="hidden" name="pin" value="{e(ticket["pin"])}"><button class="btn mini outline">報到</button></form>') + '</div>'

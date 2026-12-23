@@ -152,6 +152,7 @@ async function maintenanceFlow({ browser, base, day }) {
 async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
     const guest = await browser.newPage(mobile);
     const second = await browser.newPage(mobile);
+    const owner = await browser.newPage();
     await chooseSlot(guest, base, day, '13:00');
     const orderUrl = await completeReservation(guest);
     const countdown = guest.locator('.payment-countdown');
@@ -172,14 +173,35 @@ async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
     assert.equal(await guest.url(), orderUrl);
     assert.equal(await guest.locator('[name="last_five"]').inputValue(), '12345');
     assert.equal(await guest.locator('[name="proof"]').evaluate(input => input.files.length), 1);
-    assert.equal(await guest.locator('.transfer-form button').isDisabled(), true);
+    assert.equal(await guest.locator('.transfer-form button').first().isDisabled(), true);
     assert.equal(await guest.locator('.bank-card').isVisible(), false);
     assert.equal(await guest.locator('[data-payment-instructions]').isVisible(), false);
     await chooseSlot(second, base, day, '13:00');
     assert.equal(await second.locator('label[data-desk="1"] input').isDisabled(), false);
-    await guest.reload();
+    const nextOrder = await completeReservation(second);
+    assert.notEqual(nextOrder, orderUrl);
+    await guest.bringToFront();
+    await submit(guest, guest.getByRole('button', { name: '補登逾期匯款憑證' }));
     assert.equal(await guest.locator('.payment-countdown').count(), 0);
     assert.equal(await guest.locator('.bank-card').count(), 0);
+    assert.equal(await guest.locator('.access-number').count(), 0);
+    assert.match(await guest.locator('h1 + p').textContent(), /逾期匯款待核對/);
+
+    await setupAdmin(owner, base);
+    await owner.goto(base + '/admin?mode=test&filter=review');
+    assert.equal(await owner.locator('#dashboard-stats .stat').filter({ hasText: '待核對付款' }).locator('strong').textContent(), '1');
+    await owner.goto(base + '/admin' + new URL(orderUrl).pathname);
+    assert.equal(await owner.locator('form[action*="/approve/"]').count(), 0);
+    assert.equal(await owner.getByRole('button', { name: '辨識匯款截圖' }).count(), 1);
+    await owner.locator('summary').filter({ hasText: '記錄異常入帳' }).click();
+    const incoming = owner.locator('form[action*="/exception/"]');
+    await incoming.locator('[name="bank_ref"]').fill('SYNTHETIC-LATE-TRANSFER');
+    await incoming.locator('[name="reason"]').fill('合成逾期入帳測試');
+    await incoming.locator('[name="checked"]').check();
+    await submit(owner, incoming.getByRole('button', { name: '記錄異常入帳' }));
+    await guest.bringToFront();
+    await guest.getByRole('heading', { name: '異常款項處理紀錄' }).waitFor({ timeout: 25000 });
+    assert.equal(await guest.locator('.access-number').count(), 0);
 }
 
 async function dashboardFlow({ browser, base, day }) {
@@ -277,7 +299,7 @@ async function main() {
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
     await withBrowserServer('anomalous incoming funds and partial refund', exceptionFlow);
     await withBrowserServer('owner table maintenance and live availability refresh', maintenanceFlow);
-    await withBrowserServer('payment deadline preserves drafts and stops expired instructions', paymentDeadlineFlow);
+    await withBrowserServer('expired payment preserves drafts and records verified late funds without admission', paymentDeadlineFlow);
     await withBrowserServer('owner dashboard refreshes pending reviews and expires logged out sessions', dashboardFlow);
     await withBrowserServer('same-table next-slot suggestion respects a newly occupied desk', nextSlotFlow);
     await withBrowserServer('half-hour mobile availability shows fully booked and released slots', dayAvailabilityFlow);

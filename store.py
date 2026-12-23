@@ -415,7 +415,7 @@ def check_in_ticket(db, identifier, pin, now):
 
 def checkout(db, identifier, now):
     booking = get_booking(db, identifier)
-    if booking["state"] != "paid" or now < booking["starts"] or booking["checked_out"]:
+    if booking["state"] != "paid" or booking["mode"] == "legacy" or now < booking["starts"] or booking["checked_out"]:
         raise ValueError("目前無法回報離場")
     db.execute("UPDATE bookings SET checked_out=? WHERE id=?", (now, identifier))
     event(db, identifier, "顧客回報離場", now)

@@ -97,6 +97,21 @@ def setup(database):
             verified_amount INTEGER, verified_at INTEGER, review_note TEXT)""")
         db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS unique_bank_ref
             ON payments(bank_ref) WHERE bank_ref IS NOT NULL""")
+        db.execute("""CREATE TABLE IF NOT EXISTS refunds (
+            id TEXT PRIMARY KEY, payment_id TEXT NOT NULL REFERENCES payments(id),
+            amount INTEGER NOT NULL CHECK(amount>0), bank_ref TEXT NOT NULL UNIQUE,
+            recorded_at INTEGER NOT NULL, note TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS refund_payment ON refunds(payment_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS payment_exceptions (
+            id TEXT PRIMARY KEY, payment_id TEXT NOT NULL REFERENCES payments(id),
+            amount INTEGER NOT NULL CHECK(amount>0), bank_ref TEXT NOT NULL UNIQUE,
+            recorded_at INTEGER NOT NULL, note TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exception_refunds (
+            id TEXT PRIMARY KEY, exception_id TEXT NOT NULL REFERENCES payment_exceptions(id),
+            amount INTEGER NOT NULL CHECK(amount>0), bank_ref TEXT NOT NULL UNIQUE,
+            recorded_at INTEGER NOT NULL, note TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS payment_exception_payment ON payment_exceptions(payment_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS exception_refund_deposit ON exception_refunds(exception_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS daily_codes (
             day TEXT NOT NULL, mode TEXT NOT NULL, code TEXT NOT NULL,
             PRIMARY KEY(day, mode))""")
@@ -243,10 +258,19 @@ def image_type(proof):
     raise ValueError("請上傳 PNG、JPG 或 WebP 圖片")
 
 
-def report_transfer(db, identifier, payment_id, values, proof, now):
+def can_report_late(booking, payment, now):
+    return (booking["state"] != "cancelled" and booking["mode"] in ("test", "live")
+            and payment["status"] in ("awaiting", "rejected")
+            and (payment["expires"] <= now or booking["ends"] <= now))
+
+
+def report_transfer(db, identifier, payment_id, values, proof, now, *, late=False):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if booking["state"] in ("cancelled",) or booking["mode"] == "legacy" or payment["status"] not in ("awaiting", "rejected") or payment["expires"] <= now or booking["ends"] <= now:
+    if late:
+        if not can_report_late(booking, payment, now):
+            raise ValueError("目前無法補登逾期匯款，請查看訂單狀態")
+    elif booking["state"] in ("cancelled",) or booking["mode"] == "legacy" or payment["status"] not in ("awaiting", "rejected") or payment["expires"] <= now or booking["ends"] <= now:
         raise ValueError("此付款單已失效或正在核對，請查看訂單狀態")
     last_five = values.get("last_five", "").strip()
     if not re.fullmatch(r"\d{5}", last_five):
@@ -256,12 +280,14 @@ def report_transfer(db, identifier, payment_id, values, proof, now):
     if transferred_at < payment["created"] - 300 or transferred_at > now + 300:
         raise ValueError("轉帳時間應在付款單建立後、目前時間之前")
     proof_type = image_type(proof)
-    db.execute("""UPDATE payments SET status='review',reported_amount=?,last_five=?,transferred_at=?,
+    status = "late_review" if late else "review"
+    db.execute("""UPDATE payments SET status=?,reported_amount=?,last_five=?,transferred_at=?,
         reported_at=?,proof=?,proof_type=?,review_note=NULL WHERE id=?""",
-        (actual, last_five, transferred_at, now, proof, proof_type, payment_id))
-    if payment["kind"] == "initial":
+        (status, actual, last_five, transferred_at, now, proof, proof_type, payment_id))
+    if payment["kind"] == "initial" and not late:
         db.execute("UPDATE bookings SET state='review' WHERE id=?", (identifier,))
-    event(db, identifier, "顧客回報轉帳", now, f"{payment_id} · NT$ {actual} · 末五碼 {last_five}")
+    event(db, identifier, "顧客補登逾期匯款" if late else "顧客回報轉帳", now,
+          f"{payment_id} · NT$ {actual} · 末五碼 {last_five}")
 
 
 def issue_tickets(db, booking_id, guests):
@@ -283,6 +309,8 @@ def approve(db, identifier, payment_id, values, now):
         raise ValueError("入帳金額必須等於應收金額，請勿發放門禁")
     if not 4 <= len(reference) <= 100 or values.get("checked") != "yes":
         raise ValueError("請核對帳戶入帳紀錄、輸入唯一交易識別碼並勾選確認")
+    if db.execute("SELECT 1 FROM payment_exceptions WHERE bank_ref=?", (booking["mode"] + ":" + reference,)).fetchone():
+        raise ValueError("此筆入帳識別碼已記錄為異常款項")
     unique_ref = booking["mode"] + ":" + reference
     if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
         raise ValueError("此筆入帳識別碼已被其他付款單使用")
@@ -304,8 +332,12 @@ def approve(db, identifier, payment_id, values, now):
 def reject(db, identifier, payment_id, reason, now):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if payment["status"] != "review" or not 1 <= len(reason.strip()) <= 500:
+    if payment["status"] not in ("review", "late_review") or not 1 <= len(reason.strip()) <= 500:
         raise ValueError("請填寫核對未通過的原因")
+    if payment["status"] == "late_review":
+        db.execute("UPDATE payments SET status='rejected',review_note=? WHERE id=?", (reason.strip(), payment_id))
+        event(db, identifier, "逾期匯款補登核對未通過", now, reason.strip())
+        return
     expires = min(now + int(settings(db)["hold_minutes"]) * 60, booking["ends"])
     db.execute("UPDATE payments SET status='rejected',review_note=?,expires=? WHERE id=?",
                (reason.strip(), expires, payment_id))
@@ -322,7 +354,7 @@ def add_guests(db, identifier, count, now):
     if booking["guests"] + count > TABLES[booking["desk"]]:
         raise ValueError("追加後超過原桌位容量，請聯絡客服安排其他桌位")
     pending = db.execute("""SELECT 1 FROM payments WHERE booking_id=? AND kind='extra'
-        AND (status='review' OR (status IN ('awaiting','rejected') AND expires>?))""",
+        AND (status IN ('review','late_review','exception') OR (status IN ('awaiting','rejected') AND expires>?))""",
         (identifier, now)).fetchone()
     if pending:
         raise ValueError("請先處理目前追加的付款單")
@@ -336,14 +368,165 @@ def cancel(db, identifier, now, admin=False, reason=""):
     booking = get_booking(db, identifier)
     if booking["state"] == "cancelled":
         return
+    if booking["mode"] == "legacy":
+        raise ValueError("舊版訂單僅供查閱")
     if not admin and (booking["state"] != "held" or db.execute(
             "SELECT 1 FROM payments WHERE booking_id=? AND status!='awaiting'", (identifier,)).fetchone()):
         raise ValueError("已回報轉帳或完成付款，請聯絡客服辦理取消")
-    if admin and not reason.strip():
+    if admin and not 1 <= len(reason.strip()) <= 500:
         raise ValueError("請記錄取消及款項處理情況")
     db.execute("UPDATE bookings SET state='cancelled',pin=NULL WHERE id=?", (identifier,))
     db.execute("UPDATE payments SET status='cancelled' WHERE booking_id=? AND status!='confirmed'", (identifier,))
     event(db, identifier, "預約取消", now, reason.strip())
+
+
+def refund_records(db, identifier):
+    return db.execute("""SELECT r.*,p.kind,p.guests FROM refunds r
+        JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=?
+        ORDER BY r.recorded_at,r.id""", (identifier,)).fetchall()
+
+
+def refund_total(db, identifier):
+    return db.execute("""SELECT COALESCE(sum(r.amount),0) FROM refunds r
+        JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=?""", (identifier,)).fetchone()[0]
+
+
+def exception_records(db, identifier):
+    return db.execute("""SELECT e.*,p.kind,p.guests,
+        COALESCE((SELECT sum(r.amount) FROM exception_refunds r WHERE r.exception_id=e.id),0) AS refunded
+        FROM payment_exceptions e JOIN payments p ON p.id=e.payment_id WHERE p.booking_id=?
+        ORDER BY e.recorded_at,e.id""", (identifier,)).fetchall()
+
+
+def exception_totals(db, identifier):
+    records = exception_records(db, identifier)
+    return sum(row["amount"] for row in records), sum(row["refunded"] for row in records)
+
+
+def pending_payment_exceptions(db, mode):
+    return db.execute("""SELECT * FROM (SELECT e.*,b.id AS booking_id,b.order_no,
+        e.amount-COALESCE((SELECT sum(r.amount) FROM exception_refunds r WHERE r.exception_id=e.id),0) AS remaining
+        FROM payment_exceptions e JOIN payments p ON p.id=e.payment_id JOIN bookings b ON b.id=p.booking_id
+        WHERE b.mode=?) WHERE remaining>0 ORDER BY recorded_at,id""", (mode,)).fetchall()
+
+
+def reconciliation_details(values, maximum, amount_message):
+    amount = number(values.get("amount"), 1, maximum, amount_message)
+    reference = values.get("bank_ref", "").strip().upper()
+    note = values.get("reason", "").strip()
+    if not 4 <= len(reference) <= 100 or not 1 <= len(note) <= 500 or values.get("checked") != "yes":
+        raise ValueError("請核對實際交易紀錄、輸入唯一交易識別碼及備註，並勾選確認")
+    return amount, reference, note
+
+
+def record_payment_exception(db, identifier, payment_id, values, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if booking["mode"] not in ("test", "live") or booking["mode"] != settings(db)["mode"]:
+        raise ValueError("請切換至此訂單的營運模式再記錄異常入帳")
+    amount, reference, note = reconciliation_details(values, 10000000, "請輸入實際異常入帳金額")
+    if booking["mode"] == "test" and reference.startswith("SIMULATED:"):
+        raise ValueError("請使用獨立的測試異常入帳識別碼")
+    unique_ref = booking["mode"] + ":" + reference
+    if db.execute("SELECT 1 FROM payments WHERE bank_ref=?", (unique_ref,)).fetchone():
+        raise ValueError("此筆入帳識別碼已被其他付款單使用")
+    existing = db.execute("SELECT * FROM payment_exceptions WHERE bank_ref=?", (unique_ref,)).fetchone()
+    if existing:
+        if (existing["payment_id"], existing["amount"], existing["note"]) == (payment_id, amount, note):
+            return existing["id"]
+        raise ValueError("此筆異常入帳識別碼已被使用")
+    exception_id = secrets.token_hex(12)
+    db.execute("INSERT INTO payment_exceptions(id,payment_id,amount,bank_ref,recorded_at,note) VALUES(?,?,?,?,?,?)",
+               (exception_id, payment_id, amount, unique_ref, now, note))
+    if payment["status"] not in ("confirmed", "cancelled"):
+        db.execute("UPDATE payments SET status='exception' WHERE id=?", (payment_id,))
+    event(db, identifier, "記錄已核對異常入帳", now, f"{exception_id} · NT$ {amount}")
+    return exception_id
+
+
+def record_exception_refund(db, identifier, exception_id, values, now):
+    booking = get_booking(db, identifier)
+    if booking["mode"] not in ("test", "live") or booking["mode"] != settings(db)["mode"]:
+        raise ValueError("請切換至此訂單的營運模式再記錄異常退款")
+    deposit = db.execute("""SELECT e.*,p.kind,p.status FROM payment_exceptions e
+        JOIN payments p ON p.id=e.payment_id WHERE e.id=? AND p.booking_id=?""", (exception_id, identifier)).fetchone()
+    if not deposit:
+        raise ValueError("查無此異常入帳紀錄")
+    amount, reference, note = reconciliation_details(values, deposit["amount"], "退款金額不得超過異常入帳金額")
+    unique_ref = booking["mode"] + ":" + reference
+    if db.execute("SELECT 1 FROM refunds WHERE bank_ref=?", (unique_ref,)).fetchone():
+        raise ValueError("此筆退款識別碼已被使用")
+    existing = db.execute("SELECT * FROM exception_refunds WHERE bank_ref=?", (unique_ref,)).fetchone()
+    if existing:
+        if (existing["exception_id"], existing["amount"], existing["note"]) == (exception_id, amount, note):
+            return existing["id"]
+        raise ValueError("此筆退款識別碼已被使用")
+    previous = db.execute("SELECT COALESCE(sum(amount),0) FROM exception_refunds WHERE exception_id=?", (exception_id,)).fetchone()[0]
+    if previous + amount > deposit["amount"]:
+        raise ValueError("累計退款不得超過此筆異常入帳金額")
+    refund_id = secrets.token_hex(12)
+    db.execute("INSERT INTO exception_refunds(id,exception_id,amount,bank_ref,recorded_at,note) VALUES(?,?,?,?,?,?)",
+               (refund_id, exception_id, amount, unique_ref, now, note))
+    if deposit["kind"] == "extra" and deposit["status"] == "exception":
+        remaining = db.execute("""SELECT 1 FROM payment_exceptions e WHERE e.payment_id=? AND e.amount>
+            COALESCE((SELECT sum(r.amount) FROM exception_refunds r WHERE r.exception_id=e.id),0)""", (deposit["payment_id"],)).fetchone()
+        if not remaining:
+            db.execute("UPDATE payments SET status='cancelled' WHERE id=?", (deposit["payment_id"],))
+    event(db, identifier, "記錄已核對異常退款", now, f"{refund_id} · NT$ {amount}")
+    return refund_id
+
+
+def reconciliation_records(db, mode, day_start):
+    if mode not in ("test", "live", "legacy"):
+        raise ValueError("請選擇有效的營運模式")
+    day_end = day_start + 86400
+    return db.execute("""SELECT b.id AS booking_id,b.order_no,p.verified_at AS at,
+        p.verified_amount AS amount,p.bank_ref,'payment' AS kind
+        FROM payments p JOIN bookings b ON p.booking_id=b.id
+        WHERE b.mode=? AND p.status='confirmed' AND p.verified_at>=? AND p.verified_at<?
+        UNION ALL
+        SELECT b.id,b.order_no,r.recorded_at,-r.amount,r.bank_ref,'refund'
+        FROM refunds r JOIN payments p ON p.id=r.payment_id JOIN bookings b ON b.id=p.booking_id
+        WHERE b.mode=? AND r.recorded_at>=? AND r.recorded_at<?
+        UNION ALL
+        SELECT b.id,b.order_no,e.recorded_at,e.amount,e.bank_ref,'exception'
+        FROM payment_exceptions e JOIN payments p ON p.id=e.payment_id JOIN bookings b ON b.id=p.booking_id
+        WHERE b.mode=? AND e.recorded_at>=? AND e.recorded_at<?
+        UNION ALL
+        SELECT b.id,b.order_no,r.recorded_at,-r.amount,r.bank_ref,'exception_refund'
+        FROM exception_refunds r JOIN payment_exceptions e ON e.id=r.exception_id
+        JOIN payments p ON p.id=e.payment_id JOIN bookings b ON b.id=p.booking_id
+        WHERE b.mode=? AND r.recorded_at>=? AND r.recorded_at<?
+        ORDER BY at DESC,kind,bank_ref""", (mode, day_start, day_end)*4).fetchall()
+
+
+def record_refund(db, identifier, payment_id, values, now):
+    booking = get_booking(db, identifier)
+    payment = get_payment(db, identifier, payment_id)
+    if booking["state"] != "cancelled" or booking["mode"] not in ("test", "live"):
+        raise ValueError("僅可記錄已取消訂單的退款")
+    if booking["mode"] != settings(db)["mode"]:
+        raise ValueError("請切換至此訂單的營運模式再記錄退款")
+    if payment["status"] != "confirmed" or not payment["verified_amount"]:
+        raise ValueError("尚未核對入帳的付款單無法記錄退款")
+    amount, reference, note = reconciliation_details(values, payment["verified_amount"], "退款金額不得超過已核對入帳的金額")
+    unique_ref = booking["mode"] + ":" + reference
+    if db.execute("SELECT 1 FROM exception_refunds WHERE bank_ref=?", (unique_ref,)).fetchone():
+        raise ValueError("此筆退款識別碼已被使用")
+    existing = db.execute("SELECT * FROM refunds WHERE bank_ref=?", (unique_ref,)).fetchone()
+    if existing:
+        if (existing["payment_id"], existing["amount"], existing["note"]) == (payment_id, amount, note):
+            return existing["id"]
+        raise ValueError("此筆退款識別碼已被使用")
+    previous = db.execute("SELECT COALESCE(sum(amount),0) FROM refunds WHERE payment_id=?",
+                          (payment_id,)).fetchone()[0]
+    if previous + amount > payment["verified_amount"]:
+        raise ValueError("累計退款不得超過此付款單的實際入帳金額")
+    refund_id = secrets.token_hex(12)
+    db.execute("INSERT INTO refunds(id,payment_id,amount,bank_ref,recorded_at,note) VALUES(?,?,?,?,?,?)",
+               (refund_id, payment_id, amount, unique_ref, now, note))
+    event(db, identifier, "記錄已核對退款", now, f"{refund_id} · NT$ {amount}")
+    return refund_id
 
 
 def set_daily_code(db, day, mode, code):
@@ -376,7 +559,8 @@ def access_code(db, booking, now):
 
 def order_version(db, booking, now):
     code, note = access_code(db, booking, now)
-    revisions = [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
+    revisions = [("refund_total", refund_total(db, booking["id"])), ("exceptions", exception_totals(db, booking["id"]))]
+    revisions += [(p["id"], p["status"], p["expires"] <= now, p["review_note"])
                  for p in payments(db, booking["id"])]
     state = (booking["state"], booking["expires"] <= now, booking["ends"] <= now,
              booking["guests"], booking["amount"], booking["reported_guests"],

@@ -176,11 +176,14 @@ class Handler(BaseHTTPRequestHandler):
             if not post and len(parts) == 2:
                 return html(views.booking_page(db, booking, now))
             if not post and parts[2:] == ["status"]:
-                return json_response({"version": store.order_version(db, booking, now)})
+                late_reportable = [payment["id"] for payment in store.payments(db, identifier)
+                                   if store.can_report_late(booking, payment, now)]
+                return json_response({"version": store.order_version(db, booking, now),
+                                      "late_reportable": late_reportable})
             if post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now)
-            elif post and len(parts) == 4 and parts[2] == "report":
-                store.report_transfer(db, identifier, parts[3], values, proof, now)
+            elif post and len(parts) == 4 and parts[2] in ("report", "late-report"):
+                store.report_transfer(db, identifier, parts[3], values, proof, now, late=parts[2] == "late-report")
             elif post and parts[2:] == ["extra"]:
                 store.add_guests(db, identifier, values.get("count"), now)
             elif post and parts[2:] == ["attendance"]:
@@ -236,6 +239,12 @@ class Handler(BaseHTTPRequestHandler):
                 store.set_daily_code(db, values.get("day", ""), values.get("mode", ""), values.get("code", "").strip())
                 return redirect("/admin/codes")
             return html(views.admin_codes(db, csrf, now))
+        if not post and parts == ["reconciliation"]:
+            return html(views.admin_reconciliation(db, now, values.get("day"), values.get("mode")))
+        if not post and parts == ["reconciliation.csv"]:
+            body, filename = views.reconciliation_csv(db, now, values.get("day"), values.get("mode"))
+            return 200, body, {"Content-Type": "text/csv; charset=utf-8",
+                               "Content-Disposition": f'attachment; filename="{filename}"'}
         if len(parts) >= 2 and parts[0] == "booking":
             identifier = parts[1]
             booking = store.get_booking(db, identifier)
@@ -254,6 +263,12 @@ class Handler(BaseHTTPRequestHandler):
                 store.record_attendance(db, identifier, values.get("count"), values.get("note", ""), now, observed=True)
             elif post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now, admin=True, reason=values.get("reason", ""))
+            elif post and len(parts) == 4 and parts[2] == "refund":
+                store.record_refund(db, identifier, parts[3], values, now)
+            elif post and len(parts) == 4 and parts[2] == "exception":
+                store.record_payment_exception(db, identifier, parts[3], values, now)
+            elif post and len(parts) == 4 and parts[2] == "exception-refund":
+                store.record_exception_refund(db, identifier, parts[3], values, now)
             else:
                 return html(views.layout(views.alert("找不到管理頁面"), admin=True), 404)
             return redirect("/admin/booking/" + identifier)

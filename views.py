@@ -180,7 +180,8 @@ def payment_form(payment, booking, now, *, late=False):
       {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
       {field("匯款日期與時間（台灣）", "transferred_at", transfer_time, "datetime-local", transfer_attrs)}
-      </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required></label>
+      </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" data-max-proof="{store.MAX_PROOF}" required></label>
+      <p class="notice error" data-proof-error role="alert" hidden></p>
       <button class="btn primary full">{submit_label}</button></form>"""
 
 

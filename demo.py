@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(result)
         except (ValueError, KeyError, UnicodeError) as exc:
             message = str(exc) if not isinstance(exc, KeyError) else "缺少必要資料"
-            if parts in (["api", "availability"], ["api", "test-payment-notification"]):
+            if parts in (["api", "availability"], ["api", "day-availability"], ["api", "test-payment-notification"]):
                 return self.send(json_response({"error": message}, 400))
             if parts[:1] == ["admin"]:
                 back = f"/admin/booking/{parts[2]}" if len(parts) >= 3 and parts[1] == "booking" else "/admin"
@@ -187,6 +187,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg = store.settings(db)
             tables = store.availability(db, cfg, store.parse_time(values.get("start", "")), values.get("hours"), values.get("guests"), now)
             return json_response({"tables": tables, "rate": int(cfg["rate"])})
+        if not post and parts == ["api", "day-availability"]:
+            slots = store.day_availability(db, store.settings(db), values.get("day", ""),
+                                            values.get("hours"), values.get("guests"), now)
+            return json_response({"slots": slots})
         if post and parts == ["reserve"]:
             rate_limit("reserve", self.client_address[0], now, 25, 600)
             # The server receives the exact quoted amount and independently calculates it.

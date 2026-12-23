@@ -314,6 +314,15 @@ def reject(db, identifier, payment_id, reason, now):
     event(db, identifier, "轉帳核對未通過", now, reason.strip())
 
 
+def has_pending_extra_payment(records, now):
+    return any(
+        payment["kind"] == "extra"
+        and (payment["status"] in ("review", "late_review", "exception")
+             or (payment["status"] in ("awaiting", "rejected") and payment["expires"] > now))
+        for payment in records
+    )
+
+
 def add_guests(db, identifier, count, now):
     booking = get_booking(db, identifier)
     count = number(count, 1, 4, "請輸入追加人數")
@@ -321,10 +330,7 @@ def add_guests(db, identifier, count, now):
         raise ValueError("只有已確認且未結束的預約可以追加人數")
     if booking["guests"] + count > TABLES[booking["desk"]]:
         raise ValueError("追加後超過原桌位容量，請聯絡客服安排其他桌位")
-    pending = db.execute("""SELECT 1 FROM payments WHERE booking_id=? AND kind='extra'
-        AND (status='review' OR (status IN ('awaiting','rejected') AND expires>?))""",
-        (identifier, now)).fetchone()
-    if pending:
+    if has_pending_extra_payment(payments(db, identifier), now):
         raise ValueError("請先處理目前追加的付款單")
     amount = booking["rate_per_person"] * count * ((booking["ends"] - booking["starts"]) // 3600)
     new_payment(db, identifier, "extra", count, amount, now,

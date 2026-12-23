@@ -206,7 +206,9 @@ def booking_page(db, booking, now):
     if booking["state"] == "paid" and booking["mode"] != "legacy":
         if not booking["checked_out"] and now < booking["ends"]:
             remaining = store.TABLES[booking["desk"]] - booking["guests"]
-            if remaining:
+            if store.has_pending_extra_payment(records, now):
+                extra = '<section class="panel"><h3>增加入場人數</h3><p>已有追加付款單待處理，請先查看上方匯款與核對區。</p></section>'
+            elif remaining:
                 extra = f"""<section class="panel"><h3>增加入場人數</h3><p>原時段依每位完整預約時數計價，追加付款核對後才增加已付人數。</p>
                 <form class="inline-form" method="post" action="{path}/extra">{field("追加人數", "count", 1, "number", f'required min="1" max="{remaining}"')}<button class="btn outline">建立追加付款單</button></form></section>"""
             if now >= booking["starts"] - 900 and store.taipei_time(now, "%Y-%m-%d") >= store.taipei_time(booking["starts"], "%Y-%m-%d"):

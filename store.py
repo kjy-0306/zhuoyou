@@ -786,6 +786,13 @@ def set_daily_code(db, day, mode, code):
     db.execute("INSERT OR REPLACE INTO daily_codes(day,mode,code) VALUES (?,?,?)", (day, mode, code))
 
 
+def can_report_attendance(booking, now):
+    return (booking["state"] == "paid" and booking["mode"] != "legacy"
+            and not booking["checked_out"]
+            and booking["starts"] - 900 <= now < booking["ends"]
+            and taipei_time(now, "%Y-%m-%d") >= taipei_time(booking["starts"], "%Y-%m-%d"))
+
+
 def access_code(db, booking, now):
     if booking["mode"] == "legacy" or booking["state"] != "paid":
         return None, "付款完成並經核對後開放入場資訊。"
@@ -794,9 +801,9 @@ def access_code(db, booking, now):
     counts = (booking["reported_guests"], booking["observed_guests"])
     if any(count is not None and count > booking["guests"] for count in counts):
         return None, "實到人數高於已付人數。請完成追加付款或由店方核對人數。"
-    day = taipei_time(now, "%Y-%m-%d")
-    if now < booking["starts"] - 900 or day < taipei_time(booking["starts"], "%Y-%m-%d"):
+    if not can_report_attendance(booking, now):
         return None, "當日預約開始前 15 分鐘開放入口密碼。"
+    day = taipei_time(now, "%Y-%m-%d")
     if booking["mode"] == "test":
         db.execute("INSERT OR IGNORE INTO daily_codes(day,mode,code) VALUES (?,'test',?)",
                    (day, f"{secrets.randbelow(1000000):06d}#"))
@@ -813,7 +820,8 @@ def order_version(db, booking, now):
                             (booking["id"],)).fetchone()[0]
     state = (booking["state"], booking["expires"] <= now, booking["starts"] <= now, booking["ends"] <= now,
              booking["guests"], booking["amount"], booking["reported_guests"],
-             booking["observed_guests"], booking["checked_out"], checked_in, code, note, revisions)
+             booking["observed_guests"], booking["checked_out"], checked_in, code, note, revisions,
+             can_report_attendance(booking, now))
     return hashlib.sha256(repr(state).encode()).hexdigest()
 
 
@@ -825,7 +833,7 @@ def record_attendance(db, identifier, count, note, now, observed):
         raise ValueError("需完成付款才可回報入場")
     if observed and now < booking["starts"] - 900:
         raise ValueError("實到人數查核應在預約入場時段開始後進行")
-    if not observed and (not booking["starts"] - 900 <= now < booking["ends"] or booking["checked_out"]):
+    if not observed and not can_report_attendance(booking, now):
         raise ValueError("目前不在有效入場時段")
     count = number(count, 0, 99, "請輸入有效實到人數")
     if observed:

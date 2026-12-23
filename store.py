@@ -384,10 +384,19 @@ def can_report_payment(booking, payment, now):
             and booking["ends"] > now)
 
 
-def report_transfer(db, identifier, payment_id, values, proof, now):
+def can_report_late(booking, payment, now):
+    return (booking["state"] != "cancelled" and booking["mode"] in ("test", "live")
+            and payment["status"] in ("awaiting", "rejected")
+            and (payment["expires"] <= now or booking["ends"] <= now))
+
+
+def report_transfer(db, identifier, payment_id, values, proof, now, *, late=False):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if not can_report_payment(booking, payment, now):
+    if late:
+        if not can_report_late(booking, payment, now):
+            raise ValueError("目前無法補登逾期匯款，請查看訂單狀態")
+    elif not can_report_payment(booking, payment, now):
         raise ValueError("此付款單已失效或正在核對，請查看訂單狀態")
     last_five = values.get("last_five", "").strip()
     if not re.fullmatch(r"\d{5}", last_five):
@@ -396,15 +405,17 @@ def report_transfer(db, identifier, payment_id, values, proof, now):
     transferred_at = parse_time(values.get("transferred_at", ""))
     if transferred_at < payment["created"] - 300 or transferred_at > now + 300:
         raise ValueError("轉帳時間應在付款單建立後、目前時間之前")
-    if booking["checked_out"] and transferred_at > booking["checked_out"]:
+    if not late and booking["checked_out"] and transferred_at > booking["checked_out"]:
         raise ValueError("已回報離場，僅可補充離場前已完成的轉帳紀錄")
     proof_type = image_type(proof)
-    db.execute("""UPDATE payments SET status='review',reported_amount=?,last_five=?,transferred_at=?,
+    status = "late_review" if late else "review"
+    db.execute("""UPDATE payments SET status=?,reported_amount=?,last_five=?,transferred_at=?,
         reported_at=?,proof=?,proof_type=?,review_note=NULL WHERE id=?""",
-        (actual, last_five, transferred_at, now, proof, proof_type, payment_id))
-    if payment["kind"] == "initial":
+        (status, actual, last_five, transferred_at, now, proof, proof_type, payment_id))
+    if payment["kind"] == "initial" and not late:
         db.execute("UPDATE bookings SET state='review' WHERE id=?", (identifier,))
-    event(db, identifier, "顧客回報轉帳", now, f"{payment_id} · NT$ {actual} · 末五碼 {last_five}")
+    event(db, identifier, "顧客補登逾期匯款" if late else "顧客回報轉帳", now,
+          f"{payment_id} · NT$ {actual} · 末五碼 {last_five}")
 
 
 def issue_tickets(db, booking_id, guests):
@@ -495,8 +506,12 @@ def confirm_test_notification(db, payment_id, account, amount, reference, now):
 def reject(db, identifier, payment_id, reason, now):
     booking = get_booking(db, identifier)
     payment = get_payment(db, identifier, payment_id)
-    if payment["status"] != "review" or not 1 <= len(reason.strip()) <= 500:
+    if payment["status"] not in ("review", "late_review") or not 1 <= len(reason.strip()) <= 500:
         raise ValueError("請填寫核對未通過的原因")
+    if payment["status"] == "late_review":
+        db.execute("UPDATE payments SET status='rejected',review_note=? WHERE id=?", (reason.strip(), payment_id))
+        event(db, identifier, "逾期匯款補登核對未通過", now, reason.strip())
+        return
     expires = min(now + int(settings(db)["hold_minutes"]) * 60, booking["ends"])
     db.execute("UPDATE payments SET status='rejected',review_note=?,expires=? WHERE id=?",
                (reason.strip(), expires, payment_id))
@@ -513,7 +528,7 @@ def add_guests(db, identifier, count, now):
     if booking["guests"] + count > TABLES[booking["desk"]]:
         raise ValueError("追加後超過原桌位容量，請聯絡客服安排其他桌位")
     pending = db.execute("""SELECT 1 FROM payments WHERE booking_id=? AND kind='extra'
-        AND (status IN ('review','exception') OR (status IN ('awaiting','rejected') AND expires>?))""",
+        AND (status IN ('review','late_review','exception') OR (status IN ('awaiting','rejected') AND expires>?))""",
         (identifier, now)).fetchone()
     if pending:
         raise ValueError("請先處理目前追加的付款單")

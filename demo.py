@@ -209,8 +209,8 @@ class Handler(BaseHTTPRequestHandler):
                                       "payment_countdowns": store.payment_countdowns(db, booking, now)})
             if post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now)
-            elif post and len(parts) == 4 and parts[2] == "report":
-                store.report_transfer(db, identifier, parts[3], values, proof, now)
+            elif post and len(parts) == 4 and parts[2] in ("report", "late-report"):
+                store.report_transfer(db, identifier, parts[3], values, proof, now, late=parts[2] == "late-report")
             elif post and parts[2:] == ["extra"]:
                 store.add_guests(db, identifier, values.get("count"), now)
             elif post and parts[2:] == ["attendance"]:
@@ -331,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
             if post and len(parts) == 4 and parts[2] == "receipt-review":
                 rate_limit("receipt-review", self.client_address[0], now, 10, 600)
                 payment = store.get_payment(db, identifier, parts[3])
-                if payment["status"] != "review" or not payment["proof"]:
+                if payment["status"] not in ("review", "late_review") or not payment["proof"]:
                     raise ValueError("僅能辨識待核對的匯款截圖")
                 return receipt_ocr.ReceiptReview(identifier, payment["proof"], payment["proof_type"],
                     payment["amount"], payment["guests"], payment["reported_amount"], payment["last_five"],

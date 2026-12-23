@@ -168,6 +168,16 @@ def number(value, minimum, maximum, message):
     return value
 
 
+def normalize_phone(value):
+    """Return a Taiwanese mobile number in local ASCII format, or None."""
+    phone = value.translate(str.maketrans("＋－", "+-"))
+    phone = re.sub(r"[\s-]", "", phone)
+    phone = re.sub(r"\d", lambda digit: str(int(digit.group())), phone)
+    if phone.startswith("+886"):
+        phone = "0" + phone[4:]
+    return phone if re.fullmatch(r"09[0-9]{8}", phone) else None
+
+
 def save_settings(db, values):
     new = {key: str(values.get(key, default)).strip() for key, default in DEFAULTS.items()}
     number(new["rate"], 1, 10000, "費率須為 1 至 10,000 元")
@@ -343,10 +353,10 @@ def reserve(db, values, now):
     guests = number(values.get("guests"), 1, max(TABLES.values()), "請選擇有效人數")
     desk = number(values.get("desk"), 1, len(TABLES), "請選擇桌位")
     name = values.get("name", "").strip()
-    phone = re.sub(r"[\s-]", "", values.get("phone", ""))
+    phone = normalize_phone(values.get("phone", ""))
     contact = values.get("contact", "").strip()
     notes = values.get("notes", "").strip()
-    if not 1 <= len(name) <= 40 or not re.fullmatch(r"09\d{8}", phone):
+    if not 1 <= len(name) <= 40 or phone is None:
         raise ValueError("請填寫聯絡人姓名及有效的台灣手機號碼")
     if len(contact) > 80 or len(notes) > 500 or values.get("agree") != "yes":
         raise ValueError("請確認店內規則及預約資料")

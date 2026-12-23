@@ -179,8 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                 return json_response({"version": store.order_version(db, booking, now)})
             if post and parts[2:] == ["cancel"]:
                 store.cancel(db, identifier, now)
-            elif post and len(parts) == 4 and parts[2] == "report":
-                store.report_transfer(db, identifier, parts[3], values, proof, now)
+            elif post and len(parts) == 4 and parts[2] in ("report", "late-report"):
+                store.report_transfer(db, identifier, parts[3], values, proof, now, late=parts[2] == "late-report")
             elif post and parts[2:] == ["extra"]:
                 store.add_guests(db, identifier, values.get("count"), now)
             elif post and parts[2:] == ["attendance"]:

@@ -145,21 +145,25 @@ def badge(label, tone):
     return f'<span class="badge {tone}">{e(label)}</span>'
 
 
-def payment_form(payment, booking, now):
+def payment_form(payment, booking, now, *, late=False):
     amount = payment["amount"]
-    action = f'/booking/{booking["id"]}/report/{payment["id"]}'
+    route = "late-report" if late else "report"
+    action = f'/booking/{booking["id"]}/{route}/{payment["id"]}'
+    transfer_time = "" if late else store.taipei_time(now, "%Y-%m-%dT%H:%M")
+    submit_label = "補登逾期匯款憑證" if late else "送出匯款資料，等待核對 →"
     return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
       <div class="form-grid">
       {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
-      {field("匯款日期與時間（台灣）", "transferred_at", store.taipei_time(now, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}
+      {field("匯款日期與時間（台灣）", "transferred_at", transfer_time, "datetime-local", "required")}
       </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required></label>
-      <button class="btn primary full">送出匯款資料，等待核對 →</button></form>"""
+      <button class="btn primary full">{submit_label}</button></form>"""
 
 
 def payment_card(payment, booking, now):
     labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
     labels["exception"] = "異常入帳待處理"
+    labels["late_review"] = "逾期匯款待核對"
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
@@ -169,6 +173,13 @@ def payment_card(payment, booking, now):
         if payment["review_note"]:
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now)
+    elif store.can_report_late(booking, payment, now):
+        content += alert("付款期限已結束，請停止匯款。若先前已轉帳，可補登原始憑證，店方將另行核對款項並安排後續處理。")
+        if payment["review_note"]:
+            content += alert(payment["review_note"], "error")
+        content += payment_form(payment, booking, now, late=True)
+    elif state == "late_review":
+        content += alert(f'已補登 NT$ {payment["reported_amount"]:,} 的逾期匯款資料。店方將核對款項及後續安排。')
     elif state == "review":
         content += alert(f'已收到 NT$ {payment["reported_amount"]:,} 的匯款回報，末五碼 {payment["last_five"]}。店方確認實際入帳後會更新此頁。')
     elif state == "exception":
@@ -211,6 +222,8 @@ def booking_page(db, booking, now):
     records = store.payments(db, identifier)
     if booking["state"] in ("held", "review") and any(payment["status"] == "exception" for payment in records):
         label, color = "款項待處理", "amber"
+    elif any(payment["status"] == "late_review" for payment in records):
+        label, color = "逾期匯款待核對", "amber"
     code, message = store.access_code(db, booking, now)
     paid = sum(p["verified_amount"] or 0 for p in records if p["status"] == "confirmed")
     order_number = booking["order_no"] or "舊版訂單"
@@ -282,10 +295,10 @@ def admin_dashboard(db, token, now, selected="all"):
         "mismatch": sum(any(count is not None and count != row["guests"] for count in (row["observed_guests"], row["reported_guests"])) for row in rows if row["state"] == "paid"),
     }
     # Additional payment reviews on already confirmed orders are included.
-    counters["review"] = db.execute("SELECT count(*) FROM payments WHERE status='review'").fetchone()[0]
+    counters["review"] = db.execute("SELECT count(*) FROM payments WHERE status IN ('review','late_review')").fetchone()[0]
     total = db.execute("""SELECT COALESCE(sum(p.verified_amount),0) FROM payments p JOIN bookings b ON b.id=p.booking_id
          WHERE p.status='confirmed' AND b.mode=?""", (cfg["mode"],)).fetchone()[0]
-    reviews = {r[0] for r in db.execute("SELECT DISTINCT booking_id FROM payments WHERE status='review'")}
+    reviews = {r[0] for r in db.execute("SELECT DISTINCT booking_id FROM payments WHERE status IN ('review','late_review')")}
     items = ""
     for row in rows:
         if selected == "review" and row["id"] not in reviews:
@@ -451,7 +464,7 @@ def admin_booking(db, booking, token, now):
     cards = ""
     for p in store.payments(db, identifier):
         kind = "預約費用" if p["kind"] == "initial" else f'追加 {p["guests"]} 人'
-        card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消","exception":"異常待處理"}[p["status"]],"amber")}</div>'
+        card = f'<div class="payment-head"><h3>{kind} · {money(p["amount"])}</h3>{badge({"awaiting":"待匯款","review":"待核對","late_review":"逾期匯款待核對","confirmed":"已確認","rejected":"未通過","cancelled":"已取消","exception":"異常待處理"}[p["status"]],"amber")}</div>'
         if p["reported_amount"]:
             card += f'<dl class="summary-list"><div><dt>顧客回報金額</dt><dd>{money(p["reported_amount"])}</dd></div><div><dt>末五碼</dt><dd>{e(p["last_five"])}</dd></div><div><dt>匯款時間</dt><dd>{store.taipei_time(p["transferred_at"])}</dd></div></dl><a class="btn outline" href="{base}/proof/{p["id"]}" target="_blank" rel="noopener">查看匯款截圖 ↗</a>'
         if p["status"] == "review":
@@ -460,6 +473,9 @@ def admin_booking(db, booking, token, now):
             <div class="form-grid">{field("實際入帳金額","verified_amount",p["amount"],"number",'required min="1"')}{field("銀行交易識別碼（唯一）","bank_ref","","text",'required maxlength="100" placeholder="銀行明細交易序號"')}</div>
             <label class="checkbox"><input type="checkbox" name="checked" value="yes" required>我已核對實際入帳紀錄、收款帳號及金額。此交易尚未用於其他訂單。</label><button class="btn primary">確認入帳並增加入場權限</button></form>
             <form method="post" action="{base}/reject/{p["id"]}" class="stack">{csrf(token)}{field("核對未通過原因","reason","","text",'required maxlength="500"')}<button class="btn outline">拒絕並要求重新回報</button></form>"""
+        elif p["status"] == "late_review":
+            card += alert("此付款單已逾期。請核對銀行實際入帳，若確認款項已收到，請於下方異常款項處理區登記。", "test")
+            card += f'<form method="post" action="{base}/reject/{p["id"]}" class="stack">{csrf(token)}{field("核對未通過原因","reason","","text", "required maxlength=500")}<button class="btn outline">拒絕逾期匯款補登</button></form>'
         elif p["status"] == "confirmed":
             card += f'<p>已確認 {money(p["verified_amount"])} · {e(p["bank_ref"])} · {store.taipei_time(p["verified_at"])}</p>'
         elif p["review_note"]:

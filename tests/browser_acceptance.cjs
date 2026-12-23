@@ -183,7 +183,8 @@ async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
 }
 
 async function dashboardFlow({ browser, base, day }) {
-    const owner = await browser.newPage(ownerMobile);
+    const ownerContext = await browser.newContext(ownerMobile);
+    const owner = await ownerContext.newPage();
     const guest = await browser.newPage(mobile);
     await setupAdmin(owner, base);
     await owner.goto(base + '/admin?mode=test&filter=review');
@@ -206,6 +207,36 @@ async function dashboardFlow({ browser, base, day }) {
     assert.equal(await owner.locator('#dashboard-orders').count(), 0);
 }
 
+async function nextSlotFlow({ browser, base, day }) {
+    const guest = await browser.newPage(mobile);
+    const otherGuest = await browser.newPage(mobile);
+    const owner = await browser.newPage();
+    await chooseSlot(guest, base, day);
+    const original = await completeReservation(guest);
+    await setupAdmin(owner, base);
+    await owner.goto(base + '/admin' + new URL(original).pathname);
+    await submit(owner, owner.getByRole('button', { name: '模擬金流成功通知' }));
+    await guest.goto(original);
+    await guest.getByRole('link', { name: '查看下一時段' }).click();
+    assert.equal(await guest.locator('#date').inputValue(), day);
+    assert.equal(await guest.locator('#time').inputValue(), '14:00');
+    assert.equal(await guest.locator('#hours').inputValue(), '1');
+    await guest.waitForFunction(() => document.querySelector('#availability-note').textContent.includes('張符合人數的空桌'));
+    assert.equal(await guest.locator('label[data-desk="1"] input').isChecked(), true);
+    assert.equal(await guest.locator('#quote-amount').textContent(), 'NT$ 100');
+
+    await chooseSlot(otherGuest, base, day, '14:00');
+    await completeReservation(otherGuest);
+    await guest.bringToFront();
+    await guest.waitForFunction(() => document.querySelector('label[data-desk="1"] input').disabled, undefined, { timeout: 15000 });
+    assert.equal(await guest.locator('#reserve-button').isDisabled(), true);
+    await guest.locator('label[data-desk="2"]').click();
+    const adjacent = await completeReservation(guest);
+    assert.notEqual(adjacent, original);
+    assert.equal(await guest.locator('.access-number').count(), 0);
+    assert.equal(await guest.locator('.total-box strong').textContent(), 'NT$ 100');
+}
+
 async function main() {
     await withBrowserServer('reservation, disabled table, bank review, admission and checkout', bookingFlow);
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
@@ -213,6 +244,7 @@ async function main() {
     await withBrowserServer('owner table maintenance and live availability refresh', maintenanceFlow);
     await withBrowserServer('payment deadline preserves drafts and stops expired instructions', paymentDeadlineFlow);
     await withBrowserServer('owner dashboard refreshes pending reviews and expires logged out sessions', dashboardFlow);
+    await withBrowserServer('same-table next-slot suggestion respects a newly occupied desk', nextSlotFlow);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

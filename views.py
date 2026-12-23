@@ -1,6 +1,7 @@
 """Server-rendered customer and owner experiences."""
 
 from html import escape
+from urllib.parse import urlencode
 import store
 
 
@@ -203,8 +204,14 @@ def booking_page(db, booking, now):
     cards = "".join(payment_card(p, booking, now) for p in records)
     checkin = ""
     extra = ""
+    next_slot = ""
     if booking["state"] == "paid" and booking["mode"] != "legacy":
         if not booking["checked_out"] and now < booking["ends"]:
+            if booking["mode"] == cfg["mode"] and booking["ends"] <= now + 90 * 86400:
+                query = urlencode({"next_start": store.taipei_time(booking["ends"], "%Y-%m-%dT%H:%M"),
+                                   "next_guests": booking["guests"], "next_desk": booking["desk"]})
+                next_slot = f"""<section class="panel"><h3>想繼續玩？</h3><p>查看同一桌下一時段的空位。若要續玩，請另外建立預約並完成新訂單的付款。</p>
+                <a class="btn outline full" href="{e('/?' + query + '#booking')}">查看下一時段 →</a></section>"""
             remaining = store.TABLES[booking["desk"]] - booking["guests"]
             if remaining:
                 extra = f"""<section class="panel"><h3>增加入場人數</h3><p>原時段依每位完整預約時數計價，追加付款核對後才增加已付人數。</p>
@@ -228,7 +235,7 @@ def booking_page(db, booking, now):
     <div class="booking-layout"><div class="stack">
       <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>依付款單金額匯款並回報，等待實際入帳確認。</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
       <section class="panel access-panel"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
-      {extra}{checkin}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
+      {extra}{next_slot}{checkin}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
       <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
       <div class="total-box"><span>目前訂單總額</span><strong>{money(booking["amount"])}</strong></div>
       <button class="btn outline full copy" type="button" data-copy="{e(order_number)}">複製訂單編號</button>

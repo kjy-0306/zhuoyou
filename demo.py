@@ -10,7 +10,6 @@ import hmac
 import hashlib
 import json
 from pathlib import Path
-import re
 import sys
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
@@ -158,9 +157,11 @@ class Handler(BaseHTTPRequestHandler):
         if post and parts == ["lookup"]:
             rate_limit("lookup", self.client_address[0], now, 20, 300)
             order_no = values.get("order_no", "").strip().upper()
-            phone = re.sub(r"[\s-]", "", values.get("phone", ""))
-            row = db.execute("SELECT id FROM bookings WHERE order_no=? AND phone=?", (order_no, phone)).fetchone()
-            return redirect("/booking/" + row["id"]) if row else html(views.lookup("查無符合的預約資料"), 404)
+            phone = store.normalize_phone(values.get("phone", ""))
+            row = db.execute("SELECT id,phone FROM bookings WHERE order_no=?", (order_no,)).fetchone()
+            if phone and row and phone == store.normalize_phone(row["phone"]):
+                return redirect("/booking/" + row["id"])
+            return html(views.lookup("查無符合的預約資料"), 404)
         if not post and parts == ["api", "availability"]:
             cfg = store.settings(db)
             tables = store.availability(db, cfg, store.parse_time(values.get("start", "")), values.get("hours"), values.get("guests"), now)

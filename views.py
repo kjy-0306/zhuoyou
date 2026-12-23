@@ -1,6 +1,8 @@
 """Server-rendered customer and owner experiences."""
 
 from html import escape
+import csv
+from io import StringIO
 import re
 import secrets
 from urllib.parse import urlencode
@@ -541,12 +543,35 @@ def admin_codes(db, token, now):
     <button class="btn primary">儲存當日密碼</button></form></section><section class="panel"><h2>已設定的日期</h2><div class="table-scroll"><table><thead><tr><th>日期</th><th>模式</th><th>密碼</th></tr></thead><tbody>{lines or '<tr><td colspan="3">尚未設定</td></tr>'}</tbody></table></div></section></div></div>""", "每日入口密碼", True)
 
 
-def admin_reconciliation(db, now, day=None, mode=None):
-    labels = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
-    mode = mode if mode in labels else store.settings(db)["mode"]
+RECONCILIATION_MODES = {"test": "測試訂單", "live": "正式訂單", "legacy": "舊版訂單"}
+RECONCILIATION_KINDS = {"payment": "入帳核對", "refund": "退款紀錄", "exception": "異常入帳",
+                        "exception_refund": "異常款項退款"}
+
+
+def reconciliation_selection(db, now, day, mode):
+    mode = mode if mode in RECONCILIATION_MODES else store.settings(db)["mode"]
     day = day or store.taipei_time(now, "%Y-%m-%d")
     start = store.parse_time(day + "T00:00")
-    date = store.taipei_time(start, "%Y-%m-%d")
+    return mode, start, store.taipei_time(start, "%Y-%m-%d")
+
+
+def reconciliation_csv(db, now, day=None, mode=None):
+    mode, start, date = reconciliation_selection(db, now, day, mode)
+    output = StringIO(newline="")
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    writer.writerow(("記錄時間（台灣）", "模式", "款項種類", "金額（元）", "交易識別碼", "訂單編號"))
+    for row in store.reconciliation_records(db, mode, start):
+        # Fixed text prefixes preserve leading zeroes and prevent reference text from becoming a formula.
+        writer.writerow((store.taipei_time(row["at"], "%Y-%m-%d %H:%M:%S"), RECONCILIATION_MODES[mode],
+                         RECONCILIATION_KINDS[row["kind"]], row["amount"],
+                         f'交易 {row["bank_ref"] or "—"}', f'訂單 {row["order_no"] or "舊版"}'))
+    return output.getvalue().encode("utf-8-sig"), f"zhuoyou-reconciliation-{mode}-{date}.csv"
+
+
+def admin_reconciliation(db, now, day=None, mode=None):
+    labels = RECONCILIATION_MODES
+    mode, start, date = reconciliation_selection(db, now, day, mode)
+    export_url = "/admin/reconciliation.csv?" + urlencode({"day": date, "mode": mode})
     rows = store.reconciliation_records(db, mode, start)
     pending = store.pending_payment_exceptions(db, mode)
     pending_items = "".join(f'<div class="ticket"><span>{store.taipei_time(row["recorded_at"])} · {e(row["order_no"] or "—")}</span><strong>{money(row["remaining"])}</strong><a href="/admin/booking/{row["booking_id"]}">處理訂單 →</a></div>' for row in pending)
@@ -556,7 +581,7 @@ def admin_reconciliation(db, now, day=None, mode=None):
     options = "".join(f'<option value="{key}" {"selected" if key == mode else ""}>{label}</option>' for key, label in labels.items())
     items = ""
     for row in rows:
-        label = {"payment":"入帳核對", "refund":"退款紀錄", "exception":"異常入帳", "exception_refund":"異常款項退款"}[row["kind"]]
+        label = RECONCILIATION_KINDS[row["kind"]]
         items += f'''<tr><td>{store.taipei_time(row["at"])}</td><td>{label}</td><td>{money(row["amount"])}</td>
           <td>{e(row["bank_ref"])}</td><td><a href="/admin/booking/{row["booking_id"]}">{e(row["order_no"] or "舊版訂單")} →</a></td></tr>'''
     return layout(f'''<section class="shell inner-page admin-page"><div class="section-title"><div><h1>款項紀錄</h1>
@@ -567,7 +592,7 @@ def admin_reconciliation(db, now, day=None, mode=None):
       <div class="stats"><div class="stat"><span>已核對預約入帳</span><strong>{money(received)}</strong></div>
       <div class="stat"><span>異常入帳</span><strong>{money(exceptions)}</strong></div>
       <div class="stat"><span>已記錄退款</span><strong>{money(refunded)}</strong></div><div class="stat"><span>全部入帳扣除退款</span><strong>{money(received+exceptions-refunded)}</strong></div></div>
-      <section class="panel"><h2>當日款項明細</h2><div class="table-scroll"><table><thead><tr><th>記錄時間</th><th>種類</th><th>金額</th>
+      <section class="panel"><div class="section-title compact"><h2>當日款項明細</h2><a class="btn outline mini" href="{e(export_url)}">下載當日 CSV</a></div><div class="table-scroll"><table><thead><tr><th>記錄時間</th><th>種類</th><th>金額</th>
       <th>交易識別碼</th><th>訂單</th></tr></thead><tbody>{items or '<tr><td colspan="5">當日無款項紀錄</td></tr>'}</tbody></table></div></section>
       <section class="panel"><h2>尚待處理的異常款項</h2><p class="caption">此營運模式所有未退回的異常入帳 · {money(sum(row["remaining"] for row in pending))}</p>
       {pending_items or '<p class="caption">目前無待處理異常款項</p>'}</section></section>''', "款項紀錄", True)

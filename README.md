@@ -53,3 +53,9 @@ py -m unittest discover -s tests -v
 測試使用獨立臨時資料庫，包含未核對款項的密碼限制、重複入帳識別碼、追加付款與人數異常、舊資料遷移，以及實際 HTTP 預約、圖片上傳、管理員登入與對帳。
 
 開發備忘見 [docs/PROJECT_MEMO.md](docs/PROJECT_MEMO.md)。
+
+## 共同開發
+
+程式碼、待辦及版本紀錄集中於公開 GitHub 儲存庫 [kjy-0306/zhuoyou](https://github.com/kjy-0306/zhuoyou)。任何人皆可將專案 clone 至自己的電腦，再使用上方指令啟動；接受協作邀請後即可共同提交改動。各自的測試資料庫會在本機建立，正式顧客資料與營運設定不隨程式碼同步。
+
+每次以最新 `main` 建立分支、執行回歸測試，並開 Pull Request 供共同檢視。詳細合作方式、目前開發優先順序及驗收條件見 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。GitHub Actions 會在 PR 與 `main` 更新時執行測試。

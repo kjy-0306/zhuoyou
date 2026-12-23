@@ -29,6 +29,22 @@ if (reservation) {
     date.value = nextSlot.year + "-" + nextSlot.month + "-" + nextSlot.day;
     time.value = nextSlot.hour + ":" + nextSlot.minute;
 
+    // A paid order may suggest an adjacent slot; availability and quote checks still apply.
+    const suggestion = new URLSearchParams(location.search);
+    const suggestedStart = suggestion.get("next_start");
+    if (suggestedStart && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(suggestedStart) &&
+        Date.parse(suggestedStart + ":00+08:00") > Date.now()) {
+        date.value = suggestedStart.slice(0, 10);
+        time.value = suggestedStart.slice(11);
+        const people = Number(suggestion.get("next_guests"));
+        if (Number.isInteger(people) && people >= 1 && people <= Number(guests.max)) {
+            guests.value = String(people);
+        }
+        hours.value = "1";
+        const preferred = optionCards.find(card => card.dataset.desk === suggestion.get("next_desk"));
+        if (preferred) preferred.querySelector("input").checked = true;
+    }
+
     function updateSummary() {
         const startTime = new Date(date.value + "T" + time.value + ":00+08:00");
         const selected = reservation.querySelector('input[name="desk"]:checked');

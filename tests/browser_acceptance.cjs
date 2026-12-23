@@ -149,11 +149,45 @@ async function maintenanceFlow({ browser, base, day }) {
     assert.equal(await guest.locator('label[data-desk="1"] input').isDisabled(), false);
 }
 
+async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
+    const guest = await browser.newPage(mobile);
+    const second = await browser.newPage(mobile);
+    await chooseSlot(guest, base, day, '13:00');
+    const orderUrl = await completeReservation(guest);
+    const countdown = guest.locator('.payment-countdown');
+    const seconds = Number(await countdown.getAttribute('data-seconds'));
+    assert.equal(seconds, 1800);
+    const initialText = await countdown.locator('strong').textContent();
+    await guest.waitForFunction(previous => document.querySelector('.payment-countdown strong').textContent !== previous, initialText);
+
+    await guest.locator('[name="last_five"]').fill('12345');
+    await guest.locator('[name="proof"]').setInputFiles({
+        name: 'synthetic.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR3sAAAAASUVORK5CYII=', 'base64'),
+    });
+    setClock(starts - 300 + seconds);
+    await guest.bringToFront();
+    await guest.locator('.payment-expired').waitFor({ timeout: 20000 });
+    assert.equal(await guest.url(), orderUrl);
+    assert.equal(await guest.locator('[name="last_five"]').inputValue(), '12345');
+    assert.equal(await guest.locator('[name="proof"]').evaluate(input => input.files.length), 1);
+    assert.equal(await guest.locator('.transfer-form button').isDisabled(), true);
+    assert.equal(await guest.locator('.bank-card').isVisible(), false);
+    assert.equal(await guest.locator('[data-payment-instructions]').isVisible(), false);
+    await chooseSlot(second, base, day, '13:00');
+    assert.equal(await second.locator('label[data-desk="1"] input').isDisabled(), false);
+    await guest.reload();
+    assert.equal(await guest.locator('.payment-countdown').count(), 0);
+    assert.equal(await guest.locator('.bank-card').count(), 0);
+}
+
 async function main() {
     await withBrowserServer('reservation, disabled table, bank review, admission and checkout', bookingFlow);
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
     await withBrowserServer('anomalous incoming funds and partial refund', exceptionFlow);
     await withBrowserServer('owner table maintenance and live availability refresh', maintenanceFlow);
+    await withBrowserServer('payment deadline preserves drafts and stops expired instructions', paymentDeadlineFlow);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

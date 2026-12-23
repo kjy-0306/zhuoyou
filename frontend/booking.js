@@ -12,9 +12,12 @@ if (reservation) {
     const availabilityNote = document.getElementById("availability-note");
     const amountLabel = document.getElementById("quote-amount");
     const breakdown = document.getElementById("quote-breakdown");
+    const feedback = document.getElementById("reservation-feedback");
     let rate = Number(reservation.dataset.rate);
     let revision = 0;
     let available = false;
+    let submitting = false;
+    let pendingSubmission = null;
 
     function taipeiParts(timestamp) {
         return Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -53,7 +56,7 @@ if (reservation) {
             amountLabel.textContent = "NT$ —";
             breakdown.textContent = "請選擇有效人數";
         }
-        submit.disabled = !available || !selected || !quote.value;
+        submit.disabled = submitting || pendingSubmission !== null || !available || !selected || !quote.value;
     }
 
     async function checkAvailability() {
@@ -72,6 +75,9 @@ if (reservation) {
             const result = await response.json();
             if (requestId !== revision) return;
             if (!response.ok) throw new Error(result.error || "查詢失敗");
+            if (result.mode !== reservation.elements.expected_mode.value) {
+                throw new Error("營運模式已更新，請重新整理預約頁並確認付款方式。");
+            }
             rate = result.rate;
             for (const table of result.tables) {
                 const card = optionCards.find(item => Number(item.dataset.desk) === table.desk);
@@ -94,6 +100,57 @@ if (reservation) {
         }
         updateSummary();
     }
+
+    async function sendReservation(payload) {
+        submitting = true;
+        pendingSubmission = payload;
+        feedback.hidden = false;
+        feedback.classList.remove("error");
+        feedback.textContent = "正在確認預約…";
+        updateSummary();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        try {
+            const response = await fetch(reservation.action, {
+                method: "POST", body: payload, cache: "no-store", signal: controller.signal,
+            });
+            const target = new URL(response.url);
+            if (response.ok && response.redirected && target.origin === location.origin &&
+                /^\/booking\/[A-Za-z0-9_-]+$/.test(target.pathname)) {
+                location.assign(target.href);
+                return;
+            }
+            if (!response.redirected && response.status >= 400 && response.status < 500) {
+                const page = new DOMParser().parseFromString(await response.text(), "text/html");
+                const message = page.querySelector(".notice.error");
+                pendingSubmission = null;
+                feedback.classList.add("error");
+                feedback.textContent = message ? message.textContent : "請確認預約資料後再送出。";
+                checkAvailability();
+                return;
+            }
+            throw new Error("Reservation result unavailable");
+        } catch {
+            feedback.classList.add("error");
+            feedback.textContent = "暫時無法確認結果。請重試同一筆預約，系統會找回先前已建立的訂單。";
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "btn outline full";
+            retry.textContent = "重新確認同一筆預約";
+            retry.addEventListener("click", () => sendReservation(pendingSubmission));
+            feedback.append(retry);
+        } finally {
+            clearTimeout(timeout);
+            submitting = false;
+            updateSummary();
+        }
+    }
+
+    reservation.addEventListener("submit", event => {
+        event.preventDefault();
+        if (submitting || pendingSubmission !== null) return;
+        sendReservation(new URLSearchParams(new FormData(reservation)));
+    });
 
     [date, time, hours, guests].forEach(control => control.addEventListener("change", checkAvailability));
     guests.addEventListener("input", checkAvailability);

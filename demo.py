@@ -164,9 +164,12 @@ class Handler(BaseHTTPRequestHandler):
         if not post and parts == ["api", "availability"]:
             cfg = store.settings(db)
             tables = store.availability(db, cfg, store.parse_time(values.get("start", "")), values.get("hours"), values.get("guests"), now)
-            return json_response({"tables": tables, "rate": int(cfg["rate"])})
+            return json_response({"tables": tables, "rate": int(cfg["rate"]), "mode": cfg["mode"]})
         if post and parts == ["reserve"]:
             rate_limit("reserve", self.client_address[0], now, 25, 600)
+            existing = store.prior_reservation(db, *store.reservation_request(values))
+            if existing:
+                return redirect("/booking/" + existing)
             # The server receives the exact quoted amount and independently calculates it.
             identifier = store.reserve(db, values, now)
             return redirect("/booking/" + identifier)

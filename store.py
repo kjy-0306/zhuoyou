@@ -79,11 +79,14 @@ def setup(database):
             "observed_at": "INTEGER",
             "attendance_note": "TEXT NOT NULL DEFAULT ''",
             "checked_out": "INTEGER",
+            "request_hash": "TEXT",
+            "request_digest": "TEXT",
         }
         for name, definition in additions.items():
             if name not in columns:
                 db.execute(f"ALTER TABLE bookings ADD COLUMN {name} {definition}")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS order_no_unique ON bookings(order_no)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS reservation_request_unique ON bookings(request_hash) WHERE request_hash IS NOT NULL")
         db.execute("""CREATE TABLE IF NOT EXISTS admission (
             booking_id TEXT NOT NULL, pin TEXT UNIQUE NOT NULL, used INTEGER DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS settings (
@@ -180,8 +183,37 @@ def new_payment(db, booking_id, kind, guests, amount, now, expires):
     return identifier
 
 
+def reservation_request(values):
+    request_key = values.get("request_key", "")
+    if not request_key:
+        return None, None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32}", request_key) or values.get("expected_mode") not in ("test", "live"):
+        raise ValueError("預約表單已失效，請重新開啟預約頁")
+    fields = ("expected_mode", "start", "hours", "guests", "desk", "name", "phone",
+              "contact", "notes", "agree", "quote", "match_id", "match_token")
+    payload = tuple(values.get(field, "") for field in fields)
+    return hashlib.sha256(request_key.encode()).hexdigest(), hashlib.sha256(repr(payload).encode()).hexdigest()
+
+
+def prior_reservation(db, request_hash, request_digest):
+    if request_hash is None:
+        return None
+    existing = db.execute("SELECT id,request_digest FROM bookings WHERE request_hash=?", (request_hash,)).fetchone()
+    if existing:
+        if not hmac.compare_digest(existing["request_digest"], request_digest):
+            raise ValueError("此預約表單已提交過不同資料，請重新確認原始預約")
+        return existing["id"]
+    return None
+
+
 def reserve(db, values, now):
+    request_hash, request_digest = reservation_request(values)
+    existing = prior_reservation(db, request_hash, request_digest)
+    if existing:
+        return existing
     cfg = settings(db)
+    if "expected_mode" in values and values["expected_mode"] != cfg["mode"]:
+        raise ValueError("營運模式已更新，請重新開啟預約頁並確認付款方式")
     start = parse_time(values.get("start", ""))
     hours = number(values.get("hours"), 1, int(cfg["max_hours"]), "請選擇有效預約時數")
     guests = number(values.get("guests"), 1, max(TABLES.values()), "請選擇有效人數")
@@ -212,6 +244,9 @@ def reserve(db, values, now):
          order_no, name, phone, contact, notes, now, cfg["mode"],
          cfg["bank_name"], cfg["bank_code"], cfg["bank_account"], cfg["bank_holder"], cfg["cancellation"]))
     new_payment(db, identifier, "initial", guests, amount, now, expires)
+    if request_hash:
+        db.execute("UPDATE bookings SET request_hash=?,request_digest=? WHERE id=?",
+                   (request_hash, request_digest, identifier))
     event(db, identifier, "建立預約", now)
     return identifier
 

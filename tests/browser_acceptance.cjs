@@ -1,5 +1,6 @@
 // Run on the shared integration preview, which contains all reviewed feature branches.
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
 const { withBrowserServer, submit, setupAdmin, chooseSlot, completeReservation, reportTransfer } = require('./browser_harness.cjs');
 
 const mobile = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
@@ -123,6 +124,15 @@ async function exceptionFlow({ browser, base, day }) {
     assert.equal(await guest.locator('.access-number').count(), 0);
     await owner.goto(base + `/admin/reconciliation?day=${day}`);
     assert.deepEqual(await owner.locator('.stat strong').allTextContents(), ['NT$ 0', 'NT$ 150', 'NT$ 100', 'NT$ 50']);
+    const [download] = await Promise.all([
+        owner.waitForEvent('download'),
+        owner.getByRole('link', { name: '下載當日 CSV' }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), `zhuoyou-reconciliation-test-${day}.csv`);
+    const exported = await fs.readFile(await download.path(), 'utf8');
+    assert.match(exported, /SYNTHETIC-UNDERPAYMENT/);
+    assert.match(exported, /"-100"/);
+    assert.equal(exported.includes('0900000000'), false);
 }
 
 async function maintenanceFlow({ browser, base, day }) {

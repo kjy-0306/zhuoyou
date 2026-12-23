@@ -120,6 +120,22 @@ document.querySelectorAll("[data-copy]").forEach(button => {
     });
 });
 
+document.querySelectorAll('input[type="file"][data-max-proof]').forEach(input => {
+    const error = input.closest("form").querySelector("[data-proof-error]");
+    input.addEventListener("change", () => {
+        const file = input.files[0];
+        let message = "";
+        if (file && file.size > Number(input.dataset.maxProof)) {
+            message = "截圖超過 5 MB，請縮小圖片後重新選擇。";
+        } else if (file && file.size === 0) {
+            message = "截圖檔案是空的，請重新選擇。";
+        }
+        input.setCustomValidity(message);
+        error.textContent = message;
+        error.hidden = !message;
+    });
+});
+
 const orderPage = document.getElementById("order-page");
 if (orderPage) {
     let editing = false;

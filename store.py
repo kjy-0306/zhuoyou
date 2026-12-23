@@ -203,6 +203,9 @@ def reserve(db, values, now):
         raise ValueError("費率或人數已變更，請重新試算確認金額")
     identifier, order_no = secrets.token_urlsafe(24), secrets.token_hex(6).upper()
     expires = min(now + int(cfg["hold_minutes"]) * 60, start)
+    bank_details = ("", "", "", "")
+    if cfg["mode"] == "live":
+        bank_details = (cfg["bank_name"], cfg["bank_code"], cfg["bank_account"], cfg["bank_holder"])
     db.execute("""INSERT INTO bookings
         (id,desk,starts,ends,amount,expires,state,guests,rate_per_person,order_no,
          customer_name,phone,contact,notes,created,mode,bank_name,bank_code,bank_account,
@@ -210,7 +213,7 @@ def reserve(db, values, now):
         VALUES (?,?,?,?,?,?,'held',?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (identifier, desk, start, start + hours * 3600, amount, expires, guests, qty,
          order_no, name, phone, contact, notes, now, cfg["mode"],
-         cfg["bank_name"], cfg["bank_code"], cfg["bank_account"], cfg["bank_holder"], cfg["cancellation"]))
+         *bank_details, cfg["cancellation"]))
     new_payment(db, identifier, "initial", guests, amount, now, expires)
     event(db, identifier, "建立預約", now)
     return identifier

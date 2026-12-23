@@ -317,6 +317,10 @@ def new_payment(db, booking_id, kind, guests, amount, now, expires):
     return identifier
 
 
+def cancellation_revision(cfg):
+    return hashlib.sha256(cfg["cancellation"].encode("utf-8")).hexdigest()
+
+
 def reservation_request(values):
     request_key = values.get("request_key", "")
     if not request_key:
@@ -325,6 +329,9 @@ def reservation_request(values):
         raise ValueError("預約表單已失效，請重新開啟預約頁")
     fields = ("expected_mode", "start", "hours", "guests", "desk", "name", "phone",
               "contact", "notes", "agree", "quote", "match_id", "match_token")
+    # Preserve the digest for already-submitted forms from before rules revision checks.
+    if "rules_revision" in values:
+        fields += ("rules_revision",)
     payload = tuple(values.get(field, "") for field in fields)
     return hashlib.sha256(request_key.encode()).hexdigest(), hashlib.sha256(repr(payload).encode()).hexdigest()
 
@@ -348,6 +355,8 @@ def reserve(db, values, now):
     cfg = settings(db)
     if "expected_mode" in values and values["expected_mode"] != cfg["mode"]:
         raise ValueError("營運模式已更新，請重新開啟預約頁並確認付款方式")
+    if values.get("rules_revision") != cancellation_revision(cfg):
+        raise ValueError("取消與退款規則已更新，請重新開啟預約頁並閱讀確認")
     start = parse_time(values.get("start", ""))
     hours = number(values.get("hours"), 1, int(cfg["max_hours"]), "請選擇有效預約時數")
     guests = number(values.get("guests"), 1, max(TABLES.values()), "請選擇有效人數")

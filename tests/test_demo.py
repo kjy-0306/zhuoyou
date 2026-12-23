@@ -24,6 +24,7 @@ def reservation_form(now, desk=1, guests=2, rate=50):
         "desk": str(desk), "start": store.taipei_time(now + 600, "%Y-%m-%dT%H:%M"),
         "hours": "2", "guests": str(guests), "name": "測試顧客",
         "phone": "0912345678", "agree": "yes", "quote": str(rate * guests * 2),
+        "rules_revision": store.cancellation_revision(store.DEFAULTS),
     }
 
 
@@ -67,6 +68,36 @@ class BookingTests(unittest.TestCase):
             active = store.availability(db, store.settings(db), store.parse_time(wrong_quote["start"]), 2, 2, self.now)
             self.assertFalse(active[0]["available"])
             self.assertTrue(active[1]["available"])
+
+    def test_changed_cancellation_rules_require_new_confirmation(self):
+        with store.transaction(self.database) as db:
+            previous_page = views.home(store.settings(db))
+            previous_revision = re.search(r'name="rules_revision" value="([a-f0-9]+)"', previous_page)
+            self.assertIsNotNone(previous_revision)
+            form = reservation_form(self.now) | {"rules_revision": previous_revision[1]}
+            new_rules = "測試更新：請於取消前聯絡店方。"
+            store.save_settings(db, store.DEFAULTS | {"cancellation": new_rules})
+            with self.assertRaisesRegex(ValueError, "取消與退款規則已更新"):
+                store.reserve(db, form, self.now)
+            form.pop("rules_revision")
+            with self.assertRaisesRegex(ValueError, "取消與退款規則已更新"):
+                store.reserve(db, form, self.now)
+            self.assertEqual(db.execute("SELECT count(*) FROM bookings").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM payments").fetchone()[0], 0)
+            new_page = views.home(store.settings(db))
+            self.assertIn(new_rules, new_page)
+            form["rules_revision"] = re.search(r'name="rules_revision" value="([a-f0-9]+)"', new_page)[1]
+            identifier = store.reserve(db, form, self.now)
+            store.save_settings(db, store.DEFAULTS)
+            self.assertEqual(store.get_booking(db, identifier)["rules_snapshot"], new_rules)
+            self.assertIn(new_rules, views.booking_page(db, store.get_booking(db, identifier), self.now))
+
+            empty_rules = store.DEFAULTS | {"cancellation": ""}
+            store.save_settings(db, empty_rules)
+            form = reservation_form(self.now, desk=2) | {"rules_revision": store.cancellation_revision(empty_rules)}
+            identifier = store.reserve(db, form, self.now)
+            store.save_settings(db, store.DEFAULTS | {"cancellation": new_rules})
+            self.assertNotIn(new_rules, views.booking_page(db, store.get_booking(db, identifier), self.now))
 
     def test_report_does_not_release_password_and_requires_verified_amount(self):
         self.now = store.parse_time("2026-12-22T10:00")

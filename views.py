@@ -115,6 +115,7 @@ def home(cfg, match=None):
           <li>入店後請回報實到人數及遵守時段。店方可核對付費與實到人數。</li>
           <li>請勿轉傳入場密碼、深夜保持安靜、禁止吸菸並於離店前整理桌面。</li>
           <li>{e(cfg["cancellation"])}</li></ul>
+          <input type="hidden" name="rules_revision" value="{store.cancellation_revision(cfg)}">
           <label class="checkbox"><input type="checkbox" name="agree" value="yes" required><span>我已閱讀並同意預約須知，並同意店方為預約、付款核對與入場管理使用所提供的資料。</span></label>
         </div><aside class="panel summary" aria-live="polite">
           <h3>預約摘要</h3><div class="summary-date"><span id="summary-date">請選擇日期</span><strong id="summary-time">—</strong></div>
@@ -342,7 +343,7 @@ def booking_page(db, booking, now):
       <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
       <div class="total-box"><span>目前訂單總額</span><strong>{money(booking["amount"])}</strong></div>
       <button class="btn outline full copy" type="button" data-copy="{e(order_number)}">複製訂單編號</button>
-      <a class="btn outline full" href="{path}">重新整理訂單狀態</a>{cancel_form}<p class="caption">請保留訂單編號與手機以便查詢。{e(booking["rules_snapshot"] or cfg["cancellation"])}</p>
+      <a class="btn outline full" href="{path}">重新整理訂單狀態</a>{cancel_form}<p class="caption">請保留訂單編號與手機以便查詢。{e(booking["rules_snapshot"] if booking["mode"] != "legacy" else cfg["cancellation"])}</p>
       </aside></div></section>""", "我的預約")
 
 

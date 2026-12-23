@@ -62,6 +62,7 @@ def create_sample_database(destination, now=None):
         sample = Path(directory) / "sample.sqlite3"
         store.setup(sample)
         with store.transaction(sample) as db:
+            rules_revision = store.cancellation_revision(store.settings(db))
             examples = (
                 (1, "示範待匯款", future_slot, now, "awaiting"),
                 (2, "示範待核對", future_slot, now, "review"),
@@ -73,7 +74,8 @@ def create_sample_database(destination, now=None):
             for desk, name, starts, created, state in examples:
                 identifier = store.reserve(db, {"desk": str(desk), "name": name, "phone": "0900000000",
                     "start": store.taipei_time(starts, "%Y-%m-%dT%H:%M"), "hours": "2",
-                    "guests": "2", "quote": "200", "notes": "合成驗收資料", "agree": "yes"}, created)
+                    "guests": "2", "quote": "200", "notes": "合成驗收資料", "agree": "yes",
+                    "rules_revision": rules_revision}, created)
                 if state in ("awaiting", "expired"):
                     continue
                 payment = store.payments(db, identifier)[0]

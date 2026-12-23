@@ -57,6 +57,17 @@ py demo.py --database backups/zhuoyou-restored.sqlite3 --port 8001 --open
 
 備份與還原皆須指定新檔名，已存在的資料庫會保留。還原後先從另一個本機連接埠檢查預約、付款及管理登入。確認資料完整後，再決定是否使用該檔案作為營運資料庫。備份包含敏感資料，請限制存取並依正式營運需求安排異地備份。
 
+## 共同驗收用合成資料
+
+如要快速檢查顧客訂單與店主管理操作，可建立獨立測試資料庫，包含待匯款、待核對、已付款入場、人數異常、取消及逾期共六筆合成訂單。使用新檔名與另一個連接埠啟動，首次開啟管理後台時設定自己的測試管理密碼。
+
+```cmd
+py maintenance.py sample backups/acceptance-sample.sqlite3
+py demo.py --database backups/acceptance-sample.sqlite3 --port 8002 --open
+```
+
+示範時段依建立當下的台灣時間產生，較久後重新驗收可指定新的資料庫檔名。圖檔及款項均為合成測試資料。
+
 ## 開發與測試
 
 ```cmd

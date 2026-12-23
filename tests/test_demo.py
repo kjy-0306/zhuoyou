@@ -172,6 +172,10 @@ class BookingTests(unittest.TestCase):
             self.assertEqual(record["amount"], 200)
             self.assertEqual(record["mode"], "legacy")
             self.assertIsNone(store.access_code(db, record, self.now)[0])
+            with self.assertRaisesRegex(ValueError, "目前無法回報離場"):
+                store.checkout(db, "old", self.now)
+            self.assertEqual(dict(store.get_booking(db, "old")), dict(record))
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE booking_id=?", ("old",)).fetchone()[0], 0)
 
     def test_http_end_to_end_with_admin_auth_csrf_and_receipt(self):
         patcher = patch.object(demo, "DATABASE", self.database)

@@ -2,6 +2,7 @@
 
 from html import escape
 import re
+import secrets
 from urllib.parse import urlencode
 import store
 
@@ -83,6 +84,8 @@ def home(cfg, match=None):
       <div class="section-title"><div><div class="kicker">RESERVATIONS</div><h2>預約你的桌位</h2></div><p>依人數計費，每筆預約一張桌，五人以上請分桌預約。</p></div>
       {match_notice}<form id="reservation" method="post" action="/reserve" data-rate="{rate}" data-max-hours="{e(cfg["max_hours"])}"{match_attrs}>
         <input type="hidden" name="quote" id="quote-value" value="">{match_fields}
+        <input type="hidden" name="request_key" value="{secrets.token_urlsafe(24)}">
+        <input type="hidden" name="expected_mode" value="{e(cfg["mode"])}">
         <div class="booking-layout"><div class="panel booking-panel">
           <div class="panel-title"><span class="step-index">1</span><div><h3>選擇日期與時段</h3><p>所有時間以台灣時間為準</p></div></div>
           <div class="form-grid date-fields">
@@ -115,6 +118,7 @@ def home(cfg, match=None):
           <h3>預約摘要</h3><div class="summary-date"><span id="summary-date">請選擇日期</span><strong id="summary-time">—</strong></div>
           <dl class="summary-list"><div><dt>桌位</dt><dd id="summary-desk">請選擇</dd></div><div><dt>入場人數</dt><dd id="summary-guests">{guests} 位</dd></div><div><dt>遊玩時數</dt><dd id="summary-hours">2 小時</dd></div>
           <div><dt>每人每小時</dt><dd id="summary-rate">{money(rate)}</dd></div></dl><div class="total-box"><span>應付總金額</span><strong id="quote-amount">NT$ —</strong><small id="quote-breakdown">選擇時段以試算</small></div>
+          <div id="reservation-feedback" class="notice" role="status" hidden></div>
           <button class="btn primary full" type="submit" id="reserve-button" disabled>建立預約・取得匯款資訊 <span>→</span></button>
           <p class="caption">桌位保留最多 {e(cfg["hold_minutes"])} 分鐘。送出後可使用訂單編號和手機查詢。</p>
           <div class="secure-note">付款核對完成後才會提供入場權限。</div>

@@ -241,6 +241,10 @@ class Handler(BaseHTTPRequestHandler):
             return html(views.admin_codes(db, csrf, now))
         if not post and parts == ["reconciliation"]:
             return html(views.admin_reconciliation(db, now, values.get("day"), values.get("mode")))
+        if not post and parts == ["reconciliation.csv"]:
+            body, filename = views.reconciliation_csv(db, now, values.get("day"), values.get("mode"))
+            return 200, body, {"Content-Type": "text/csv; charset=utf-8",
+                               "Content-Disposition": f'attachment; filename="{filename}"'}
         if len(parts) >= 2 and parts[0] == "booking":
             identifier = parts[1]
             booking = store.get_booking(db, identifier)

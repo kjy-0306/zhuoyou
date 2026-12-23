@@ -23,7 +23,7 @@ import views
 DATABASE = Path(__file__).with_name("demo.sqlite3")
 FRONTEND = Path(__file__).with_name("frontend")
 ASSETS = {"style.css": "text/css; charset=utf-8", "booking.js": "text/javascript; charset=utf-8",
-          "lounge.png": "image/png"}
+          "dashboard.js": "text/javascript; charset=utf-8", "lounge.png": "image/png"}
 attempts = defaultdict(deque)
 attempts_lock = Lock()
 
@@ -225,7 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("DELETE FROM admin_sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
             return redirect("/admin", "zhuoyou_admin=; Path=/admin; Max-Age=0; HttpOnly; SameSite=Strict")
         if not post and not parts:
-            return html(views.admin_dashboard(db, csrf, now, values.get("filter", "all")))
+            return html(views.admin_dashboard(db, csrf, now, values.get("filter", "all"), values.get("mode"),
+                values.get("q", ""), values.get("day", ""), values.get("page", "1")))
         if parts == ["settings"]:
             if post:
                 store.save_settings(db, values)

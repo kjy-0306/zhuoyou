@@ -210,13 +210,22 @@ def booking_page(db, booking, now):
                 extra = f"""<section class="panel"><h3>增加入場人數</h3><p>原時段依每位完整預約時數計價，追加付款核對後才增加已付人數。</p>
                 <form class="inline-form" method="post" action="{path}/extra">{field("追加人數", "count", 1, "number", f'required min="1" max="{remaining}"')}<button class="btn outline">建立追加付款單</button></form></section>"""
             if now >= booking["starts"] - 900 and store.taipei_time(now, "%Y-%m-%d") >= store.taipei_time(booking["starts"], "%Y-%m-%d"):
+                started = now >= booking["starts"]
                 tickets = db.execute("SELECT pin,used FROM admission WHERE booking_id=? ORDER BY rowid", (identifier,)).fetchall()
-                ticket_list = "".join(f'<div class="ticket"><span>第 {index} 位</span><strong>{e(ticket["pin"])}</strong>'
-                                      + ('<span class="badge green">已報到</span>' if ticket["used"] else f'<form method="post" action="{path}/ticket"><input type="hidden" name="pin" value="{e(ticket["pin"])}"><button class="btn mini outline">報到</button></form>') + '</div>'
-                                      for index, ticket in enumerate(tickets, 1)) if code else ""
+                ticket_list = ""
+                if code:
+                    for index, ticket in enumerate(tickets, 1):
+                        if ticket["used"]:
+                            action = '<span class="badge green">已報到</span>'
+                        elif started:
+                            action = f'<form method="post" action="{path}/ticket"><input type="hidden" name="pin" value="{e(ticket["pin"])}"><button class="btn mini outline">報到</button></form>'
+                        else:
+                            action = '<span class="badge neutral">等待開始</span>'
+                        ticket_list += f'<div class="ticket"><span>第 {index} 位</span><strong>{e(ticket["pin"])}</strong>{action}</div>'
+                checkout_form = f'<form method="post" action="{path}/checkout"><label class="checkbox"><input type="checkbox" name="cleaned" value="yes" required>我已整理桌面，依店內指示處理燈光、冷氣與物品。</label><button class="btn outline">回報離場</button></form>' if started else '<p class="caption">個別報到與離場回報將於預約開始時開放。</p>'
                 checkin = f"""<section class="panel"><h3>入座與離場回報</h3><p>已付費人數 {booking["guests"]} 位。請依實際人數回報，每位玩家保有各自的報到憑證。</p>
                 <form class="inline-form" method="post" action="{path}/attendance">{field("實到人數", "count", booking["reported_guests"] if booking["reported_guests"] is not None else booking["guests"], "number", 'required min="0" max="99"')}<button class="btn outline">回報入座</button></form>
-                {ticket_list}<form method="post" action="{path}/checkout"><label class="checkbox"><input type="checkbox" name="cleaned" value="yes" required>我已整理桌面，依店內指示處理燈光、冷氣與物品。</label><button class="btn outline">回報離場</button></form></section>"""
+                {ticket_list}{checkout_form}</section>"""
             if booking["observed_guests"] is not None and booking["observed_guests"] > booking["guests"]:
                 checkin = alert(f'店方核對實到 {booking["observed_guests"]} 人，已付 {booking["guests"]} 人。請先為差額人數補款。', "error") + checkin
     access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'

@@ -294,6 +294,45 @@ async function dayAvailabilityFlow({ browser, base, day }) {
     });
 }
 
+async function reservationRetryFlow({ browser, base, day }) {
+    const guest = await browser.newPage(mobile);
+    const owner = await browser.newPage();
+    await chooseSlot(guest, base, day);
+    await guest.locator('[name="name"]').fill('合成重試顧客');
+    await guest.locator('[name="phone"]').fill('0900000000');
+    await guest.locator('[name="agree"]').check();
+
+    await guest.route(base + '/reserve', async route => {
+        const body = new URLSearchParams(route.request().postData());
+        body.set('quote', '1');
+        await route.continue({ postData: body.toString() });
+    });
+    await guest.locator('#reserve-button').click();
+    await guest.waitForFunction(() => document.querySelector('#reservation-feedback').textContent.includes('重新試算確認金額'));
+    await guest.unroute(base + '/reserve');
+    assert.equal(await guest.locator('[name="name"]').inputValue(), '合成重試顧客');
+    assert.equal(await guest.locator('[name="phone"]').inputValue(), '0900000000');
+
+    let committedUrl;
+    await guest.route(base + '/reserve', async route => {
+        const response = await route.fetch();
+        committedUrl = response.url();
+        await route.abort('failed');
+    });
+    await guest.locator('#reserve-button').click();
+    const retry = guest.getByRole('button', { name: '重新確認同一筆預約' });
+    await retry.waitFor();
+    await guest.unroute(base + '/reserve');
+    assert.match(committedUrl, /\/booking\//);
+    await submit(guest, retry);
+    assert.equal(guest.url(), committedUrl);
+    assert.equal(await guest.locator('.payment-card').count(), 1);
+    await setupAdmin(owner, base);
+    await owner.goto(base + '/admin?mode=test');
+    assert.equal(await owner.locator('#dashboard-orders tr').count(), 1);
+    assert.match(await owner.locator('#dashboard-orders').textContent(), /合成重試顧客/);
+}
+
 async function main() {
     await withBrowserServer('reservation, disabled table, bank review, admission and checkout', bookingFlow);
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
@@ -303,6 +342,7 @@ async function main() {
     await withBrowserServer('owner dashboard refreshes pending reviews and expires logged out sessions', dashboardFlow);
     await withBrowserServer('same-table next-slot suggestion respects a newly occupied desk', nextSlotFlow);
     await withBrowserServer('half-hour mobile availability shows fully booked and released slots', dayAvailabilityFlow);
+    await withBrowserServer('reservation retry preserves inputs and recovers one committed order', reservationRetryFlow);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

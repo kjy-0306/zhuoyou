@@ -237,6 +237,41 @@ async function nextSlotFlow({ browser, base, day }) {
     assert.equal(await guest.locator('.total-box strong').textContent(), 'NT$ 100');
 }
 
+async function dayAvailabilityFlow({ browser, base, day }) {
+    const first = await browser.newPage(mobile);
+    const guest = await browser.newPage(mobile);
+    const orders = [];
+    for (const desk of [1, 2, 3]) {
+        await chooseSlot(first, base, day, '12:00', desk);
+        await first.locator('#guests').fill('4');
+        await first.waitForFunction(() => document.querySelector('#availability-note').textContent.includes('張符合人數的空桌'));
+        orders.push(await completeReservation(first));
+    }
+    await guest.goto(base + '/#booking');
+    await guest.locator('#date').fill(day);
+    await guest.locator('#guests').fill('4');
+    await guest.locator('#hours').selectOption('1');
+    await guest.locator('#day-slot-panel summary').click();
+    const occupied = guest.locator('#day-slots [data-time="12:00"]');
+    const available = guest.locator('#day-slots [data-time="14:00"]');
+    await occupied.waitFor();
+    assert.equal(await occupied.isDisabled(), true);
+    assert.match(await occupied.textContent(), /無空桌/);
+    assert.equal(await available.isDisabled(), false);
+    assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await available.click();
+    assert.equal(await guest.locator('#time').inputValue(), '14:00');
+    await guest.waitForFunction(() => document.querySelector('#availability-note').textContent.includes('3 張符合人數的空桌'));
+    await first.goto(orders[0]);
+    await submit(first, first.getByRole('button', { name: '取消尚未匯款的預約' }));
+    await guest.bringToFront();
+    await guest.locator('#refresh-day-slots').click();
+    await guest.waitForFunction(() => {
+        const slot = document.querySelector('#day-slots [data-time="12:00"]');
+        return slot && !slot.disabled && slot.textContent.includes('1 張空桌');
+    });
+}
+
 async function main() {
     await withBrowserServer('reservation, disabled table, bank review, admission and checkout', bookingFlow);
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
@@ -245,6 +280,7 @@ async function main() {
     await withBrowserServer('payment deadline preserves drafts and stops expired instructions', paymentDeadlineFlow);
     await withBrowserServer('owner dashboard refreshes pending reviews and expires logged out sessions', dashboardFlow);
     await withBrowserServer('same-table next-slot suggestion respects a newly occupied desk', nextSlotFlow);
+    await withBrowserServer('half-hour mobile availability shows fully booked and released slots', dayAvailabilityFlow);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

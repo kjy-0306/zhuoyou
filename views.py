@@ -171,7 +171,7 @@ def payment_form(payment, booking, now):
 def payment_card(payment, booking, now):
     virtual_account = ""
     if booking["mode"] == "test" and store.test_payment_open(booking, payment, now):
-        virtual_account = f'<div class="notice test"><strong>測試虛擬帳號</strong><p class="preline">{e(store.test_virtual_account(payment["id"]))}</p><p>模擬金流用識別碼，無法實際匯款。系統收到經驗證的模擬付款通知後會自動更新訂單。</p></div>'
+        virtual_account = f'<div class="notice test" data-payment-instructions><strong>測試虛擬帳號</strong><p class="preline">{e(store.test_virtual_account(payment["id"]))}</p><p>模擬金流用識別碼，無法實際匯款。系統收到經驗證的模擬付款通知後會自動更新訂單。</p></div>'
     labels = {"awaiting": "等待匯款", "review": "店方核對中", "confirmed": "已確認入帳", "rejected": "核對未通過", "cancelled": "已取消"}
     labels["exception"] = "異常入帳待處理"
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
@@ -180,11 +180,14 @@ def payment_card(payment, booking, now):
     if booking["checked_out"] and state in ("awaiting", "rejected"):
         shown_state = "已離場，停止收款"
     content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
+    seconds = store.payment_seconds_remaining(booking, payment, now)
     if store.can_report_payment(booking, payment, now):
         if booking["checked_out"]:
             content += alert("已回報離場。若離場前已完成轉帳，請補充原匯款憑證，請勿再次匯款。")
         else:
             content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
+        if seconds:
+            content += payment_countdown(payment, seconds)
         if payment["review_note"]:
             content += alert(payment["review_note"], "error")
         content += payment_form(payment, booking, now)
@@ -196,6 +199,8 @@ def payment_card(payment, booking, now):
         content += f'<p class="caption">核對時間 {store.taipei_time(payment["verified_at"])}</p>'
         if booking["mode"] == "test" and (payment["bank_ref"] or "").startswith("test:SIMULATED:"):
             content += alert("模擬付款通知已確認，未發生實際匯款。", "test")
+    elif state in ("awaiting", "rejected") and payment["expires"] <= now:
+        content += alert("付款期限已過，請勿再次匯款。如已匯款，請保留憑證及訂單編號並聯絡客服。", "error")
     elif payment["review_note"]:
         content += alert(payment["review_note"], "error")
     return f'<section class="payment-card">{virtual_account}{content}</section>'
@@ -224,6 +229,13 @@ def customer_exceptions(db, booking):
       <p class="caption">請聯絡客服確認退款或重新預約的安排。</p></section>'''
 
 
+def payment_countdown(payment, seconds):
+    minutes, remainder = divmod(seconds, 60)
+    return (f'<p class="notice payment-countdown" data-payment-id="{e(payment["id"])}" '
+            f'data-seconds="{seconds}">付款回報剩餘時間 <strong>{minutes:02d}:{remainder:02d}</strong>'
+            '<span class="payment-expired" hidden> · 請停止匯款。若已匯款，請保留憑證並聯絡客服或重新整理確認。</span></p>')
+
+
 def booking_page(db, booking, now):
     cfg = store.settings(db)
     identifier = booking["id"]
@@ -240,7 +252,7 @@ def booking_page(db, booking, now):
     steps = "".join(f'<div class="timeline-step {"done" if done else ""}"><span>{i}</span>{title}</div>'
                     for i, title, done in ((1, "預約建立", True), (2, "匯款回報", booking["state"] in ("review", "paid")), (3, "入帳核對", booking["state"] == "paid"), (4, "當日入場", bool(code))))
     bank = ""
-    if not booking["checked_out"] and any(store.can_report_payment(booking, payment, now) for payment in records):
+    if any(store.payment_seconds_remaining(booking, payment, now) for payment in records):
         if booking["mode"] == "test":
             bank = f"""<section class="bank-card"><div class="kicker">BANK TRANSFER</div><h3>匯款資訊（測試）</h3>
             <dl class="summary-list"><div><dt>銀行／代碼</dt><dd>待店主設定</dd></div><div><dt>收款戶名</dt><dd>待店主設定</dd></div><div><dt>收款帳號</dt><dd>測試模式，無實際帳號</dd></div></dl>
@@ -272,7 +284,7 @@ def booking_page(db, booking, now):
     access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'
     cancel_form = (f'<form method="post" action="{path}/cancel"><button class="btn outline full">取消尚未匯款的預約</button></form>'
                    if booking["state"] == "held" and all(p["status"] == "awaiting" for p in records) and booking["expires"] > now else "")
-    return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
+    return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}" data-access-seconds="{max(0, booking["ends"] - now) if code else 0}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
     <div id="order-update" aria-live="polite"></div>
     {mode_notice(booking["mode"])}<div class="timeline">{steps}</div>
     <div class="booking-layout"><div class="stack">

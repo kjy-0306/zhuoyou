@@ -331,6 +331,22 @@ def get_payment(db, identifier, payment_id):
     return payment
 
 
+def payment_seconds_remaining(booking, payment, now):
+    if (booking["state"] == "cancelled" or booking["mode"] == "legacy" or booking["checked_out"]
+            or payment["status"] not in ("awaiting", "rejected")):
+        return 0
+    return max(0, min(payment["expires"], booking["ends"]) - now)
+
+
+def payment_countdowns(db, booking, now):
+    remaining = {}
+    for payment in payments(db, booking["id"]):
+        seconds = payment_seconds_remaining(booking, payment, now)
+        if seconds:
+            remaining[payment["id"]] = seconds
+    return remaining
+
+
 def image_type(proof):
     if not proof or len(proof) > MAX_PROOF:
         raise ValueError("請上傳 5 MB 以下的轉帳截圖")

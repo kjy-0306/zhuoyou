@@ -154,26 +154,84 @@ document.querySelectorAll("[data-copy]").forEach(button => {
 const orderPage = document.getElementById("order-page");
 if (orderPage) {
     let editing = false;
+    let refreshing = false;
+    const initialTime = performance.now();
+    const accessDeadline = initialTime + Number(orderPage.dataset.accessSeconds) * 1000;
+    const countdowns = [...orderPage.querySelectorAll(".payment-countdown")].map(element => ({
+        element,
+        deadline: initialTime + Number(element.dataset.seconds) * 1000,
+        card: element.closest(".payment-card"),
+    }));
+    const bankCard = orderPage.querySelector(".bank-card");
+    const updateArea = document.getElementById("order-update");
+
     orderPage.addEventListener("input", () => { editing = true; });
-    const watch = setInterval(async () => {
-        if (document.hidden) return;
+
+    function hideEntryInfo() {
+        const access = orderPage.querySelector(".access-code");
+        if (access && access.querySelector(".access-number")) {
+            access.textContent = "入口資訊已更新，請重新整理確認目前可用資訊。";
+        }
+    }
+
+    function updateCountdowns() {
+        const now = performance.now();
+        let hasActivePayment = false;
+        for (const countdown of countdowns) {
+            const remaining = Math.max(0, Math.ceil((countdown.deadline - now) / 1000));
+            const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+            const seconds = String(remaining % 60).padStart(2, "0");
+            const expired = remaining === 0;
+            countdown.element.querySelector("strong").textContent = minutes + ":" + seconds;
+            countdown.element.classList.toggle("error", expired);
+            countdown.element.querySelector(".payment-expired").hidden = !expired;
+            countdown.card.querySelector(".transfer-form button").disabled = expired;
+            const instructions = countdown.card.querySelector("[data-payment-instructions]");
+            if (instructions) instructions.hidden = expired;
+            hasActivePayment ||= !expired;
+        }
+        if (bankCard && countdowns.length) bankCard.hidden = !hasActivePayment;
+        if (now >= accessDeadline) hideEntryInfo();
+    }
+
+    async function refreshOrder() {
+        if (document.hidden || refreshing) return;
+        refreshing = true;
         try {
             const response = await fetch(orderPage.dataset.watchUrl, {cache: "no-store"});
             if (!response.ok) return;
             const result = await response.json();
+            const observedAt = performance.now();
+            for (const countdown of countdowns) {
+                countdown.deadline = observedAt + (result.payment_countdowns[countdown.element.dataset.paymentId] || 0) * 1000;
+            }
+            updateCountdowns();
             if (result.version === orderPage.dataset.orderVersion) return;
-            clearInterval(watch);
             if (!editing) {
                 location.reload();
                 return;
             }
+            hideEntryInfo();
+            if (updateArea.firstElementChild) return;
             const notice = document.createElement("a");
             notice.className = "notice";
             notice.href = location.pathname;
-            notice.textContent = "訂單狀態已更新。完成正在填寫的資料後可重新整理。";
-            document.getElementById("order-update").append(notice);
+            notice.textContent = "訂單狀態已更新。請確認最新付款及入場資訊；重新整理前可保留正在填寫的資料。";
+            updateArea.append(notice);
         } catch {
             // A temporary connection issue is retried on the next interval.
+        } finally {
+            refreshing = false;
         }
-    }, 10000);
+    }
+
+    updateCountdowns();
+    setInterval(updateCountdowns, 1000);
+    setInterval(refreshOrder, 10000);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            updateCountdowns();
+            refreshOrder();
+        }
+    });
 }

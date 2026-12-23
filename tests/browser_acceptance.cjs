@@ -182,12 +182,37 @@ async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
     assert.equal(await guest.locator('.bank-card').count(), 0);
 }
 
+async function dashboardFlow({ browser, base, day }) {
+    const owner = await browser.newPage(ownerMobile);
+    const guest = await browser.newPage(mobile);
+    await setupAdmin(owner, base);
+    await owner.goto(base + '/admin?mode=test&filter=review');
+    const pending = owner.locator('#dashboard-stats .stat').filter({ hasText: '待核對付款' }).locator('strong');
+    assert.equal(await pending.textContent(), '0');
+    await owner.locator('input[name="q"]').fill('尚未送出的搜尋');
+    await chooseSlot(guest, base, day);
+    await completeReservation(guest);
+    await reportTransfer(guest, 200);
+    await owner.bringToFront();
+    await owner.waitForFunction(() => document.querySelector('#dashboard-orders').textContent.includes('待店方核對入帳'), undefined, { timeout: 15000 });
+    assert.equal(await pending.textContent(), '1');
+    assert.equal(await owner.locator('input[name="q"]').inputValue(), '尚未送出的搜尋');
+    assert.equal(new URL(owner.url()).searchParams.get('filter'), 'review');
+    const otherOwner = await owner.context().newPage();
+    await otherOwner.goto(base + '/admin');
+    await submit(otherOwner, otherOwner.getByRole('button', { name: '登出' }));
+    await owner.bringToFront();
+    await owner.locator('form[action="/admin/login"]').waitFor({ timeout: 15000 });
+    assert.equal(await owner.locator('#dashboard-orders').count(), 0);
+}
+
 async function main() {
     await withBrowserServer('reservation, disabled table, bank review, admission and checkout', bookingFlow);
     await withBrowserServer('recruitment, host payment and private participant check-in', groupFlow);
     await withBrowserServer('anomalous incoming funds and partial refund', exceptionFlow);
     await withBrowserServer('owner table maintenance and live availability refresh', maintenanceFlow);
     await withBrowserServer('payment deadline preserves drafts and stops expired instructions', paymentDeadlineFlow);
+    await withBrowserServer('owner dashboard refreshes pending reviews and expires logged out sessions', dashboardFlow);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

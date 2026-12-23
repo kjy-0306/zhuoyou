@@ -23,7 +23,7 @@ import views
 DATABASE = Path(__file__).with_name("demo.sqlite3")
 FRONTEND = Path(__file__).with_name("frontend")
 ASSETS = {"style.css": "text/css; charset=utf-8", "booking.js": "text/javascript; charset=utf-8",
-          "lounge.png": "image/png"}
+          "dashboard.js": "text/javascript; charset=utf-8", "lounge.png": "image/png"}
 attempts = defaultdict(deque)
 attempts_lock = Lock()
 

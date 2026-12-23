@@ -123,6 +123,38 @@ class BookingTests(unittest.TestCase):
             store.checkout(db, identifier, arrival)
             self.assertIsNone(store.access_code(db, store.get_booking(db, identifier), arrival)[0])
 
+    def test_attendance_opens_on_booking_day_and_refreshes_without_entry_code(self):
+        self.now = store.parse_time("2030-01-01T23:30")
+        with store.transaction(self.database) as db:
+            for desk, start, opens in (
+                (1, "2030-01-02T00:00", "2030-01-02T00:00"),
+                (2, "2030-01-02T00:30", "2030-01-02T00:15"),
+            ):
+                with self.subTest(start=start):
+                    form = reservation_form(self.now, desk=desk) | {"start": start}
+                    identifier = store.reserve(db, form, self.now)
+                    payment = store.payments(db, identifier)[0]["id"]
+                    self.pay(db, identifier, payment, reference=f"BANK-{desk}")
+                    booking = store.get_booking(db, identifier)
+                    # A count above the paid headcount blocks the entry code but still allows attendance reporting.
+                    store.record_attendance(db, identifier, 3, "", booking["starts"] - 900, observed=True)
+                    booking = store.get_booking(db, identifier)
+                    opening = store.parse_time(opens)
+                    self.assertIsNone(store.access_code(db, booking, opening - 1)[0])
+                    self.assertIsNone(store.access_code(db, booking, opening)[0])
+                    form_action = f'action="/booking/{identifier}/attendance"'
+                    self.assertNotIn(form_action, views.booking_page(db, booking, opening - 1))
+                    self.assertIn(form_action, views.booking_page(db, booking, opening))
+                    self.assertNotEqual(store.order_version(db, booking, opening - 1),
+                                        store.order_version(db, booking, opening))
+                    with self.assertRaisesRegex(ValueError, "目前不在有效入場時段"):
+                        store.record_attendance(db, identifier, 2, "", opening - 1, observed=False)
+                    self.assertIsNone(store.get_booking(db, identifier)["reported_guests"])
+                    store.record_attendance(db, identifier, 2, "", opening, observed=False)
+                    self.assertEqual(store.get_booking(db, identifier)["reported_guests"], 2)
+                    with self.assertRaises(ValueError):
+                        store.record_attendance(db, identifier, 2, "", booking["ends"], observed=False)
+
     def test_live_bank_snapshot_and_code_only_within_day_and_time(self):
         with store.transaction(self.database) as db:
             configure = store.DEFAULTS | {"mode": "live", "bank_name": "測試銀行", "bank_code": "999",

@@ -189,8 +189,8 @@ def save_settings(db, values):
         admin = db.execute("SELECT live_ready FROM admin WHERE id=1").fetchone()
         if admin and not admin["live_ready"]:
             raise ValueError("啟用正式匯款前，請先將管理密碼變更為至少 12 個字元")
-        if not new["bank_name"] or not new["bank_holder"] or not re.fullmatch(r"\d{3}", new["bank_code"]) or not re.fullmatch(r"\d{8,20}", new["bank_account"]):
-            raise ValueError("啟用正式匯款前，請完整填寫銀行名稱、三位代碼、戶名與帳號")
+        if not new["bank_name"] or not new["bank_holder"] or not re.fullmatch(r"[0-9]{3}", new["bank_code"]) or not re.fullmatch(r"[0-9]{8,20}", new["bank_account"]):
+            raise ValueError("啟用正式匯款前，請完整填寫銀行名稱、三位半形數字代碼、戶名與 8 至 20 位半形數字帳號")
     if any(len(value) > 2000 for value in new.values()):
         raise ValueError("設定內容過長")
     db.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)", new.items())
@@ -461,8 +461,8 @@ def report_transfer(db, identifier, payment_id, values, proof, now, *, late=Fals
     elif not can_report_payment(booking, payment, now):
         raise ValueError("此付款單已失效或正在核對，請查看訂單狀態")
     last_five = values.get("last_five", "").strip()
-    if not re.fullmatch(r"\d{5}", last_five):
-        raise ValueError("請填寫轉出帳號末五碼")
+    if not re.fullmatch(r"[0-9]{5}", last_five):
+        raise ValueError("請填寫轉出帳號末五碼（半形數字）")
     actual = number(values.get("reported_amount"), 1, 10000000, "請填寫實際轉帳金額")
     transferred_at = parse_time(values.get("transferred_at", ""))
     if transferred_at < payment["created"] - 300 or transferred_at > now + 300:

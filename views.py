@@ -538,9 +538,9 @@ def admin_settings(cfg, token):
     {field("預約時數上限","max_hours",cfg["max_hours"],"number",'required min="1" max="24"')}
     {field("匯款保留分鐘","hold_minutes",cfg["hold_minutes"],"number",'required min="5" max="120"')}
     {field("銀行名稱","bank_name",cfg["bank_name"],"text",'maxlength="80"')}
-    {field("銀行代碼","bank_code",cfg["bank_code"],"text",'inputmode="numeric" maxlength="3"')}
+    {field("銀行代碼","bank_code",cfg["bank_code"],"text",'inputmode="numeric" pattern="[0-9]{3}" maxlength="3" title="請輸入三位半形數字"')}
     {field("收款戶名","bank_holder",cfg["bank_holder"],"text",'maxlength="80"')}
-    {field("收款帳號","bank_account",cfg["bank_account"],"text",'inputmode="numeric" maxlength="20"')}
+    {field("收款帳號","bank_account",cfg["bank_account"],"text",'inputmode="numeric" pattern="[0-9]{8,20}" maxlength="20" title="請輸入 8 至 20 位半形數字"')}
     </div><p class="caption">正式模式需完整填寫銀行資料。每筆報帳仍需管理員確認銀行實際入帳，系統目前未連接銀行 API。</p></section>
     <section class="panel"><h2>顧客資訊與規則</h2><div class="form-grid">
     {field("店址","address",cfg["address"],"text",'maxlength="500"')}{textarea("交通與入場指南","directions",cfg["directions"],'maxlength="2000"')}

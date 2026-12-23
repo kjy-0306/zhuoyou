@@ -348,7 +348,7 @@ def cancel(db, identifier, now, admin=False, reason=""):
 
 def set_daily_code(db, day, mode, code):
     try:
-        datetime.strptime(day, "%Y-%m-%d")
+        day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
     except ValueError:
         raise ValueError("請輸入有效日期")
     if mode not in ("test", "live") or not re.fullmatch(r"[0-9]{4,12}#?", code):

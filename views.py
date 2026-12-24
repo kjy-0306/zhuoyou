@@ -146,15 +146,15 @@ def badge(label, tone):
 
 
 def payment_form(payment, booking, now):
-    amount = payment["amount"]
     action = f'/booking/{booking["id"]}/report/{payment["id"]}'
     return f"""<form method="post" action="{action}" enctype="multipart/form-data" class="stack transfer-form">
       <div class="form-grid">
-      {field("實際匯款金額（元）", "reported_amount", amount, "number", 'required min="1" max="10000000"')}
       {field("轉出帳號末五碼", "last_five", "", "text", 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="例如 12345"')}
       {field("匯款日期與時間（台灣）", "transferred_at", store.taipei_time(now, "%Y-%m-%dT%H:%M"), "datetime-local", "required")}
       </div><label class="upload"><strong>上傳匯款成功畫面</strong><span>PNG、JPG、WebP，5 MB 以下。請遮蔽與本筆交易無關的帳戶資料。</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required></label>
-      <button class="btn primary full">送出匯款資料，等待核對 →</button></form>"""
+      <details><summary>我匯錯金額</summary>
+      {field("實際匯款金額（元）", "reported_amount", "", "number", 'min="1" max="10000000"')}
+      </details><button class="btn primary full">送出匯款資料，等待核對 →</button></form>"""
 
 
 def payment_card(payment, booking, now):
@@ -162,7 +162,7 @@ def payment_card(payment, booking, now):
     kind = "預約費用" if payment["kind"] == "initial" else f'追加 {payment["guests"]} 人'
     state = payment["status"]
     shown_state = "付款單已逾期" if state in ("awaiting", "rejected") and payment["expires"] <= now else labels[state]
-    content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>{money(payment["amount"])}</strong></div>'
+    content = f'<div class="payment-head"><div><h3>{kind}</h3><p>{badge(shown_state, "green" if state == "confirmed" else "amber")}</p></div><strong>應付 {money(payment["amount"])}</strong></div>'
     if state in ("awaiting", "rejected") and payment["expires"] > now and booking["state"] != "cancelled":
         content += f'<p class="caption">請於 {store.taipei_time(payment["expires"])} 前完成回報。</p>'
         if payment["review_note"]:

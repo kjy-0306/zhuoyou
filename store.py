@@ -251,7 +251,10 @@ def report_transfer(db, identifier, payment_id, values, proof, now):
     last_five = values.get("last_five", "").strip()
     if not re.fullmatch(r"\d{5}", last_five):
         raise ValueError("請填寫轉出帳號末五碼")
-    actual = number(values.get("reported_amount"), 1, 10000000, "請填寫實際轉帳金額")
+    reported_amount = values.get("reported_amount", "")
+    actual = payment["amount"]
+    if reported_amount != "":
+        actual = number(reported_amount, 1, 10000000, "請填寫有效的實際轉帳金額")
     transferred_at = parse_time(values.get("transferred_at", ""))
     if transferred_at < payment["created"] - 300 or transferred_at > now + 300:
         raise ValueError("轉帳時間應在付款單建立後、目前時間之前")

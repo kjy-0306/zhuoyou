@@ -73,9 +73,12 @@ class BookingTests(unittest.TestCase):
             identifier, payment = self.make_booking(db)
             booking = store.get_booking(db, identifier)
             self.assertIsNone(store.access_code(db, booking, self.now)[0])
-            store.report_transfer(db, identifier, payment, report_form(self.now), PROOF, self.now)
+            report = report_form(self.now)
+            del report["reported_amount"]
+            store.report_transfer(db, identifier, payment, report, PROOF, self.now)
             booking = store.get_booking(db, identifier)
             self.assertEqual(booking["state"], "review")
+            self.assertEqual(store.get_payment(db, identifier, payment)["reported_amount"], 200)
             self.assertIsNone(store.access_code(db, booking, self.now)[0])
             with self.assertRaises(ValueError):
                 store.approve(db, identifier, payment, approval_form("BANK-1", 50), self.now)
@@ -97,6 +100,18 @@ class BookingTests(unittest.TestCase):
                 store.approve(db, second, second_payment, approval_form("BANK-1"), self.now)
             self.assertEqual(store.get_booking(db, second)["state"], "review")
 
+    def test_wrong_transfer_amount_can_be_reported_but_cannot_be_approved(self):
+        with store.transaction(self.database) as db:
+            identifier, payment = self.make_booking(db)
+            with self.assertRaises(ValueError):
+                store.report_transfer(db, identifier, payment, report_form(self.now, 0), PROOF, self.now)
+            store.report_transfer(db, identifier, payment, report_form(self.now, 150), PROOF, self.now)
+            reported = store.get_payment(db, identifier, payment)
+            self.assertEqual(reported["amount"], 200)
+            self.assertEqual(reported["reported_amount"], 150)
+            with self.assertRaises(ValueError):
+                store.approve(db, identifier, payment, approval_form("BANK-1", 150), self.now)
+
     def test_extra_guests_pay_first_mismatch_hides_code(self):
         with store.transaction(self.database) as db:
             identifier, payment = self.make_booking(db)
@@ -109,7 +124,8 @@ class BookingTests(unittest.TestCase):
             self.assertEqual(store.get_booking(db, identifier)["guests"], 2)
             extra = [p for p in store.payments(db, identifier) if p["kind"] == "extra"][0]
             self.assertEqual(extra["amount"], 100)
-            store.report_transfer(db, identifier, extra["id"], report_form(arrival, 100), PROOF, arrival)
+            store.report_transfer(db, identifier, extra["id"], report_form(arrival, ""), PROOF, arrival)
+            self.assertEqual(store.get_payment(db, identifier, extra["id"])["reported_amount"], 100)
             self.assertEqual(store.get_booking(db, identifier)["guests"], 2)
             store.approve(db, identifier, extra["id"], approval_form("BANK-EXTRA", 100), arrival)
             updated = store.get_booking(db, identifier)
@@ -196,6 +212,8 @@ class BookingTests(unittest.TestCase):
             booking_url = page.url
             body = page.read().decode()
             self.assertIn("上傳匯款成功畫面", body)
+            self.assertIn("應付 NT$ 200", body)
+            self.assertIn("<details><summary>我匯錯金額</summary>", body)
             self.assertNotIn('class="access-number"', body)
             payment = re.search(r'/report/([a-f0-9]{24})', body)[1]
         with self.assertRaises(HTTPError) as old_endpoint:
@@ -203,7 +221,7 @@ class BookingTests(unittest.TestCase):
         old_endpoint.exception.close()
         boundary = "zhuoyou-test-boundary"
         multipart = b""
-        for key, value in report_form(self.now).items():
+        for key, value in report_form(self.now, "").items():
             multipart += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
         multipart += f'--{boundary}\r\nContent-Disposition: form-data; name="proof"; filename="test.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + PROOF + f"\r\n--{boundary}--\r\n".encode()
         request = Request(booking_url + "/report/" + payment, data=multipart,
@@ -211,6 +229,7 @@ class BookingTests(unittest.TestCase):
         with urlopen(request, timeout=10) as page:
             body = page.read().decode()
             self.assertIn("店方核對中", body)
+            self.assertIn("已收到 NT$ 200 的匯款回報", body)
             self.assertNotIn('class="access-number"', body)
         with urlopen(booking_url + "/status", timeout=5) as page:
             pending_version = page.read()

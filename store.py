@@ -347,13 +347,26 @@ def cancel(db, identifier, now, admin=False, reason=""):
 
 
 def set_daily_code(db, day, mode, code):
+    if mode == "test":
+        raise ValueError("測試入口密碼由系統自動產生")
+    if mode != "live" or settings(db)["mode"] != "live":
+        raise ValueError("請切換至正式營運模式再進行管理操作")
     try:
         datetime.strptime(day, "%Y-%m-%d")
     except ValueError:
         raise ValueError("請輸入有效日期")
-    if mode not in ("test", "live") or not re.fullmatch(r"[0-9]{4,12}#?", code):
+    if not re.fullmatch(r"[0-9]{4,12}#?", code):
         raise ValueError("請輸入 4 至 12 位數字的入口密碼，可包含結尾 #")
     db.execute("INSERT OR REPLACE INTO daily_codes(day,mode,code) VALUES (?,?,?)", (day, mode, code))
+
+
+def test_daily_code(db, day):
+    row = db.execute("SELECT code FROM daily_codes WHERE day=? AND mode='test'", (day,)).fetchone()
+    if row is not None:
+        return row["code"]
+    code = f"{secrets.randbelow(1000000):06d}#"
+    db.execute("INSERT INTO daily_codes(day,mode,code) VALUES (?,'test',?)", (day, code))
+    return code
 
 
 def access_code(db, booking, now):
@@ -368,10 +381,9 @@ def access_code(db, booking, now):
     if now < booking["starts"] - 900 or day < taipei_time(booking["starts"], "%Y-%m-%d"):
         return None, "當日預約開始前 15 分鐘開放入口密碼。"
     if booking["mode"] == "test":
-        db.execute("INSERT OR IGNORE INTO daily_codes(day,mode,code) VALUES (?,'test',?)",
-                   (day, f"{secrets.randbelow(1000000):06d}#"))
-    row = db.execute("SELECT code FROM daily_codes WHERE day=? AND mode=?", (day, booking["mode"])).fetchone()
-    return (row["code"], "測試入口密碼" if booking["mode"] == "test" else "今日入口電子鎖密碼") if row else (None, "今日入口密碼待店方設定，請聯絡客服。")
+        return test_daily_code(db, day), "測試入口密碼"
+    row = db.execute("SELECT code FROM daily_codes WHERE day=? AND mode='live'", (day,)).fetchone()
+    return (row["code"], "今日入口電子鎖密碼") if row else (None, "今日入口密碼待店方設定，請聯絡客服。")
 
 
 def order_version(db, booking, now):

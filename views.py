@@ -274,7 +274,7 @@ def admin_dashboard(db, token, now, selected="all"):
     {mode_notice(cfg["mode"])}<div class="stats"><a class="stat" href="/admin?filter=review"><span>待核對付款</span><strong>{counters["review"]}</strong></a><div class="stat"><span>有效已付款預約</span><strong>{counters["paid"]}</strong></div><a class="stat" href="/admin?filter=mismatch"><span>人數不一致</span><strong>{counters["mismatch"]}</strong></a><div class="stat"><span>已核對入帳總額</span><strong>{money(total)}</strong></div></div>
       <section class="panel"><div class="section-title compact"><h2>訂單管理</h2><div class="tabs"><a href="/admin" class="{'selected' if selected=='all' else ''}">全部</a><a href="/admin?filter=review" class="{'selected' if selected=='review' else ''}">待核對</a><a href="/admin?filter=mismatch" class="{'selected' if selected=='mismatch' else ''}">人數異常</a></div></div>
       <div class="table-scroll"><table><thead><tr><th>訂單／聯絡人</th><th>預約時段</th><th>預約／已付／實到</th><th>金額</th><th>狀態</th><th>操作</th></tr></thead><tbody>{items or '<tr><td colspan="6" class="empty">目前沒有符合的訂單</td></tr>'}</tbody></table></div></section>
-      <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>設定門鎖當日有效密碼。付款核對及時段符合後，顧客才能取得。</p><a class="btn outline" href="/admin/codes">管理入口密碼 →</a></section></div></div>""", "營運總覽", True)
+      <div class="info-grid"><section class="panel"><h3>營運設定</h3><p>設定費率、收款銀行及顧客須知。</p><a class="btn outline" href="/admin/settings">編輯營運資料 →</a></section><section class="panel"><h3>每日入口密碼</h3><p>付款核對完成後，顧客可在開放時段取得門碼。</p><a class="btn outline" href="/admin/codes">查看入口密碼 →</a></section></div></div>""", "營運總覽", True)
 
 
 def admin_settings(cfg, token):
@@ -298,14 +298,21 @@ def admin_settings(cfg, token):
 
 def admin_codes(db, token, now):
     cfg = store.settings(db)
-    rows = db.execute("SELECT * FROM daily_codes ORDER BY day DESC,mode").fetchall()
-    lines = "".join(f'<tr><td>{e(row["day"])}</td><td>{e("正式" if row["mode"]=="live" else "測試")}</td><td><strong>{e(row["code"])}</strong></td></tr>' for row in rows)
-    return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><h1>每日入口密碼</h1><p>正式密碼應與實際電子鎖設定一致。測試密碼僅用於演示。</p></div></div>
+    day = store.taipei_time(now, "%Y-%m-%d")
+    if cfg["mode"] == "test":
+        code = store.test_daily_code(db, day)
+        return layout(f"""<section class="shell narrow inner-page admin-page"><div class="panel">
+          <h1>今日測試入口密碼</h1><p>{e(day)}（台灣時間）</p>
+          <div class="access-number">{e(code)}</div>
+          <p>系統每天自動產生。顧客付款核對後，可在預約開始前 15 分鐘至預約結束前查看。</p>
+          </div></section>""", "每日入口密碼", True)
+    rows = db.execute("SELECT day,code FROM daily_codes WHERE mode='live' ORDER BY day DESC").fetchall()
+    lines = "".join(f'<tr><td>{e(row["day"])}</td><td><strong>{e(row["code"])}</strong></td></tr>' for row in rows)
+    return layout(f"""<div class="shell inner-page admin-page"><div class="section-title"><div><h1>每日入口密碼</h1><p>正式密碼應與實際電子鎖設定一致。</p></div></div>
     <div class="info-grid"><section class="panel"><h2>設定指定日期</h2><form method="post" action="/admin/codes" class="stack">{csrf(token)}
-    {field("日期","day",store.taipei_time(now,"%Y-%m-%d"),"date","required")}
-    <label class="field"><span>模式</span><select name="mode"><option value="test" {"selected" if cfg["mode"]=="test" else ""}>測試</option><option value="live" {"selected" if cfg["mode"]=="live" else ""}>正式</option></select></label>
+    {field("日期","day",day,"date","required")}<input type="hidden" name="mode" value="live">
     {field("入口密碼","code","","text",'required maxlength="13" autocomplete="off" placeholder="4 至 12 位數字，可加 #"')}
-    <button class="btn primary">儲存當日密碼</button></form></section><section class="panel"><h2>已設定的日期</h2><div class="table-scroll"><table><thead><tr><th>日期</th><th>模式</th><th>密碼</th></tr></thead><tbody>{lines or '<tr><td colspan="3">尚未設定</td></tr>'}</tbody></table></div></section></div></div>""", "每日入口密碼", True)
+    <button class="btn primary">儲存當日密碼</button></form></section><section class="panel"><h2>已設定的日期</h2><div class="table-scroll"><table><thead><tr><th>日期</th><th>密碼</th></tr></thead><tbody>{lines or '<tr><td colspan="2">尚未設定</td></tr>'}</tbody></table></div></section></div></div>""", "每日入口密碼", True)
 
 
 def admin_booking(db, booking, token, now):

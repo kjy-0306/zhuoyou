@@ -157,6 +157,18 @@ class BookingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.report_transfer(db, other, other_payment, report_form(expires), PROOF, expires)
 
+    def test_test_door_code_is_generated_once_per_taipei_date(self):
+        before_midnight = store.parse_time("2027-01-01T23:59")
+        after_midnight = before_midnight + 60
+        with patch.object(store.secrets, "randbelow", side_effect=[123, 456]) as random_code:
+            for now, expected in ((before_midnight, "000123#"), (after_midnight, "000456#")):
+                day = store.taipei_time(now, "%Y-%m-%d")
+                with store.transaction(self.database) as db:
+                    self.assertEqual(store.test_daily_code(db, day), expected)
+                with store.transaction(self.database) as db:
+                    self.assertEqual(store.test_daily_code(db, day), expected)
+            self.assertEqual(random_code.call_count, 2)
+
     def test_migration_preserves_old_amount_but_cannot_unlock_live_door(self):
         legacy = Path(self.directory.name) / "legacy.sqlite3"
         connection = sqlite3.connect(legacy)
@@ -174,6 +186,10 @@ class BookingTests(unittest.TestCase):
             self.assertIsNone(store.access_code(db, record, self.now)[0])
 
     def test_http_end_to_end_with_admin_auth_csrf_and_receipt(self):
+        self.now = store.parse_time("2027-01-05T12:00")
+        clock = patch.object(demo, "datetime", wraps=datetime)
+        clock.start().now.return_value = datetime.fromtimestamp(self.now, store.TAIPEI)
+        self.addCleanup(clock.stop)
         patcher = patch.object(demo, "DATABASE", self.database)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -220,9 +236,20 @@ class BookingTests(unittest.TestCase):
             self.assertIn("首次設定管理員", page.read().decode())
         with post(base + "/admin/setup", {"password": "test-only-password", "confirm": "test-only-password"}, owner) as page:
             self.assertIn("營運總覽", page.read().decode())
+        with owner.open(base + "/admin/codes", timeout=5) as page:
+            body = page.read().decode()
+            current_code = re.search(r'class="access-number">([0-9]{6}#)', body)[1]
+            self.assertIn("今日測試入口密碼", body)
+            self.assertNotIn('action="/admin/codes"', body)
         with owner.open(admin_url, timeout=5) as page:
             body = page.read().decode()
             csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
+        with self.assertRaises(HTTPError) as manual_code:
+            post(base + "/admin/codes", {"csrf": csrf, "day": store.taipei_time(self.now, "%Y-%m-%d"),
+                                         "mode": "test", "code": "999999#"}, owner)
+        self.assertEqual(manual_code.exception.code, 400)
+        self.assertIn("測試入口密碼由系統自動產生", manual_code.exception.read().decode())
+        manual_code.exception.close()
         with owner.open(admin_url + "/proof/" + payment, timeout=5) as page:
             self.assertEqual(page.read(), PROOF)
         with self.assertRaises(HTTPError) as invalid_csrf:
@@ -233,6 +260,7 @@ class BookingTests(unittest.TestCase):
         with urlopen(booking_url, timeout=5) as page:
             body = page.read().decode()
             self.assertIn("付款已確認", body)
+            self.assertIn(f'class="access-number">{current_code}</div>', body)
         with urlopen(booking_url + "/status", timeout=5) as page:
             self.assertNotEqual(pending_version, page.read())
 

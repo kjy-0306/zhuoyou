@@ -310,6 +310,7 @@ if (orderPage) {
     }));
     const bankCard = orderPage.querySelector(".bank-card");
     const updateArea = document.getElementById("order-update");
+    const nextStep = orderPage.querySelector(".order-next-step");
 
     orderPage.addEventListener("input", () => { editing = true; });
 
@@ -317,6 +318,7 @@ if (orderPage) {
         const access = orderPage.querySelector(".access-code");
         if (access && access.querySelector(".access-number")) {
             access.textContent = "入口資訊已更新，請重新整理確認目前可用資訊。";
+            if (nextStep?.hasAttribute("data-next-entry")) nextStep.hidden = true;
         }
     }
 
@@ -328,6 +330,9 @@ if (orderPage) {
             const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
             const seconds = String(remaining % 60).padStart(2, "0");
             const expired = remaining === 0;
+            if (expired && nextStep?.dataset.nextPayment === countdown.element.dataset.paymentId) {
+                nextStep.hidden = true;
+            }
             countdown.element.querySelector("strong").textContent = minutes + ":" + seconds;
             countdown.element.classList.toggle("error", expired);
             countdown.element.querySelector(".payment-expired").hidden = !expired;
@@ -371,6 +376,7 @@ if (orderPage) {
                 return;
             }
             hideEntryInfo();
+            if (nextStep) nextStep.hidden = true;
             if (updateArea.firstElementChild) return;
             const notice = document.createElement("a");
             notice.className = "notice";

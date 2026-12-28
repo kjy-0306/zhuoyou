@@ -261,6 +261,49 @@ def payment_countdown(payment, seconds):
             '<span class="payment-expired" hidden> · 請停止匯款。若已匯款，請保留憑證並聯絡客服或重新整理確認。</span></p>')
 
 
+def order_next_step(booking, records, now, code, access_message):
+    payment = next((item for item in records if item["kind"] == "initial"), None)
+    watch_payment = ""
+    if booking["mode"] == "legacy" or booking["state"] == "cancelled":
+        return ""
+    if payment and payment["status"] in ("review", "late_review"):
+        title = "等待店方核對入帳"
+        detail = "已收到你的回報。訂單會自動更新，請保留原匯款憑證。"
+        target, link = "order-payments", "查看付款進度"
+    elif payment and payment["status"] == "exception":
+        title = "請聯絡客服確認款項"
+        detail = "準備訂單編號及原匯款憑證，方便店方查詢。"
+        target, link = "order-entry", "查看聯絡方式"
+    elif payment and store.payment_seconds_remaining(booking, payment, now):
+        if payment["status"] == "rejected":
+            title, detail = "請查看核對結果", "依店方說明更新原匯款資料，再送出回報。"
+        elif booking["mode"] == "test":
+            title, detail = "回報測試付款", f"測試金額 {money(payment['amount'])}。可用一般圖片測試回報流程。"
+        else:
+            title, detail = "完成匯款並回報", f"請依付款單轉帳 {money(payment['amount'])}，再填寫末五碼及上傳截圖。"
+        target, link = "order-payments", "查看付款單"
+        watch_payment = f' data-next-payment="{e(payment["id"])}"'
+    elif payment and store.can_report_late(booking, payment, now):
+        title = "匯款期限已過"
+        detail = "請勿再匯款。若已轉帳，可在付款單補登原匯款憑證。"
+        target, link = "order-payments", "查看補登方式"
+    elif booking["state"] == "paid" and not booking["checked_out"]:
+        if now >= booking["ends"]:
+            title, detail = "完成離場回報", "整理桌面並離店後，請回報離場。"
+            target, link = "order-checkout", "前往離場回報"
+        else:
+            title = "入場資訊已開放" if code else "入帳已確認"
+            detail = "請在預約時段使用本單的入場資訊，入座後回報實到人數。" if code else access_message
+            target, link = "order-entry", "查看入場資訊"
+            if code:
+                watch_payment = " data-next-entry"
+    else:
+        return ""
+    return f'''<section class="order-next-step"{watch_payment} aria-label="下一步">
+      <div><h2>{e(title)}</h2><p>{e(detail)}</p></div>
+      <a class="btn outline" href="#{target}">{e(link)} <span aria-hidden="true">↓</span></a></section>'''
+
+
 def booking_page(db, booking, now):
     cfg = store.settings(db)
     identifier = booking["id"]
@@ -328,7 +371,7 @@ def booking_page(db, booking, now):
         elif booking["checked_out"]:
             checkin = f'<section class="panel"><h3>已回報離場</h3><p>回報時間 {store.taipei_time(booking["checked_out"])}</p></section>'
         elif now >= booking["ends"]:
-            checkin = f"""<section class="panel"><h3>離場回報</h3><p>預約時段已結束。離開店面後，請完成離場回報。</p>
+            checkin = f"""<section class="panel" id="order-checkout"><h3>離場回報</h3><p>預約時段已結束。離開店面後，請完成離場回報。</p>
               <form method="post" action="{path}/checkout" class="stack"><label class="checkbox"><input type="checkbox" name="cleaned" value="yes" required>我已整理桌面，依店內指示處理燈光、冷氣與物品。</label>
               <button class="btn outline">回報離場</button></form></section>"""
     access = f'<div class="access-number">{e(code)}</div><p>{e(message)} · 請勿轉傳</p>' if code else f'<div class="lock-symbol">▣</div><h3>入場資訊尚未開放</h3><p>{e(message)}</p>'
@@ -336,10 +379,10 @@ def booking_page(db, booking, now):
                    if booking["state"] == "held" and all(p["status"] == "awaiting" for p in records) and booking["expires"] > now else "")
     return layout(f"""<section class="shell inner-page" id="order-page" data-watch-url="{path}/status" data-order-version="{store.order_version(db, booking, now)}" data-access-seconds="{max(0, booking["ends"] - now) if code else 0}"><div class="section-title"><div><div class="kicker">YOUR RESERVATION</div><h1>我的預約</h1><p>訂單編號 <strong>{e(order_number)}</strong> {badge(label,color)}</p></div><a class="btn outline" href="/lookup">重新查詢</a></div>
     <div id="order-update" aria-live="polite"></div>
-    {mode_notice(booking["mode"])}<div class="timeline">{steps}</div>
+    {mode_notice(booking["mode"])}{order_next_step(booking, records, now, code, message)}<div class="timeline">{steps}</div>
     <div class="booking-layout"><div class="stack">
-      <section class="panel"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>{payment_hint}</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
-      <section class="panel access-panel"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
+      <section class="panel" id="order-payments"><div class="panel-title"><span class="step-index">1</span><div><h3>匯款與核對</h3><p>{payment_hint}</p></div></div>{bank}{cards or alert("此為舊版測試紀錄。")}</section>
+      <section class="panel access-panel" id="order-entry"><div class="panel-title"><span class="step-index">2</span><div><h3>當日入口資訊</h3><p>入場資訊開放時間為預約開始前 15 分鐘至預約結束。</p></div></div><div class="access-code">{access}</div><p class="preline">{e(cfg["address"])} · {e(cfg["directions"])}</p><p class="preline">{e(cfg["contact"])}</p></section>
       {extra}{next_slot}{checkin}{customer_refunds(db, booking, paid)}{customer_exceptions(db, booking)}</div><aside class="panel summary"><h3>訂單摘要</h3><div class="summary-date"><span>{store.taipei_time(booking["starts"], "%Y/%m/%d")}</span><strong>{store.taipei_time(booking["starts"], "%H:%M")} — {store.taipei_time(booking["ends"], "%m/%d %H:%M")}</strong></div>
       <dl class="summary-list"><div><dt>桌位</dt><dd>第 {booking["desk"]} 桌</dd></div><div><dt>預約人</dt><dd>{e(booking["customer_name"] or "舊版")}</dd></div><div><dt>人數</dt><dd>{booking["guests"]} 位</dd></div><div><dt>時數</dt><dd>{duration} 小時</dd></div><div><dt>已確認入帳</dt><dd>{money(paid)}</dd></div></dl>
       <div class="total-box"><span>目前訂單總額</span><strong>{money(booking["amount"])}</strong></div>

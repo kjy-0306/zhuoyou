@@ -15,11 +15,17 @@ async function bookingFlow({ browser, base, day, starts, setClock }) {
     assert.equal(await customer.locator('#quote-amount').textContent(), 'NT$ 200');
     const orderUrl = await completeReservation(customer);
     assert.match(orderUrl, /\/booking\//);
+    const nextStep = customer.locator('.order-next-step');
+    assert.equal(await nextStep.locator('h2').textContent(), '回報測試付款');
+    await nextStep.getByRole('link', { name: '查看付款單' }).click();
+    assert.equal(new URL(customer.url()).hash, '#order-payments');
+    assert.equal(await customer.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     assert.equal(await customer.locator('.access-number').count(), 0);
     await second.bringToFront();
     await second.waitForFunction(() => document.querySelector('label[data-desk="1"] input').disabled);
     assert.equal(await second.locator('label[data-desk="1"] input').isChecked(), false);
     await reportTransfer(customer, 200);
+    assert.equal(await nextStep.locator('h2').textContent(), '等待店方核對入帳');
     assert.match(await customer.locator('body').textContent(), /店方核對中/);
     assert.equal(await customer.locator('.access-number').count(), 0);
     await setupAdmin(owner, base);
@@ -30,6 +36,7 @@ async function bookingFlow({ browser, base, day, starts, setClock }) {
     await submit(owner, approve.getByRole('button', { name: '確認入帳並增加入場權限' }));
     await customer.bringToFront();
     await customer.locator('.access-number').waitFor({ timeout: 30000 });
+    assert.equal(await nextStep.locator('h2').textContent(), '入場資訊已開放');
     assert.match(await customer.locator('body').textContent(), /付款已確認/);
     setClock(starts);
     await second.goto(orderUrl);
@@ -40,6 +47,7 @@ async function bookingFlow({ browser, base, day, starts, setClock }) {
     await customer.locator('[name="cleaned"]').check();
     await submit(customer, customer.getByRole('button', { name: '回報離場', exact: true }));
     assert.equal(await customer.locator('.access-number').count(), 0);
+    assert.equal(await nextStep.count(), 0);
     await owner.goto(base + '/admin?mode=test');
     assert.equal(await owner.locator('.stat').filter({ hasText: '有效已付款預約' }).locator('strong').textContent(), '0');
 }
@@ -186,6 +194,7 @@ async function paymentDeadlineFlow({ browser, base, day, starts, setClock }) {
     assert.equal(await guest.locator('.transfer-form button').first().isDisabled(), true);
     assert.equal(await guest.locator('.bank-card').isVisible(), false);
     assert.equal(await guest.locator('[data-payment-instructions]').isVisible(), false);
+    assert.equal(await guest.locator('.order-next-step').isVisible(), false);
     await chooseSlot(second, base, day, '13:00');
     assert.equal(await second.locator('label[data-desk="1"] input').isDisabled(), false);
     const nextOrder = await completeReservation(second);

@@ -68,6 +68,14 @@ py demo.py --database backups/zhuoyou-restored.sqlite3 --port 8001 --open
 
 本機演練可以重跑 SQLite 與訂單檢查。正式預約啟用以託管環境的執行個體重建和異地還原結果為準。
 
+#### 現有 Render 服務與正式託管條件
+
+`zhuoyou-test` 的 Blueprint 採 Free Web Service，啟動程式每次建立暫存資料庫。Render 的免費 Web Service 無法掛載持久磁碟，休眠、重啟或部署都可能清除本機資料。該服務用於合成訂單驗收。 [Render 免費服務限制](https://render.com/docs/free#free-web-services)
+
+若負責人核准沿用 Render 與 SQLite，請先確認工作區的正式方案、費用、服務區域，以及可接受的服務中斷時間，再用獨立的付費 Web Service 進行合成資料演練。確認正式啟動設定會將 SQLite 主檔及其日誌寫入持久掛載路徑，例如 `/var/data/zhuoyou.sqlite3`，並從執行中的服務核對實際路徑。Render 磁碟僅供原服務的一個執行個體在執行期間使用，部署會有短暫中斷。 [Render 持久磁碟與限制](https://render.com/docs/disks#disk-limitations-and-considerations) · [Render 服務區域](https://render.com/docs/regions)
+
+SQLite 一致性備份須從可讀取實際掛載的服務執行環境產生。Render 的建置、部署前指令和獨立一次性工作都無法讀取該磁碟。Render 每日快照保留七天且位於同區域，請依上方演練，另行驗證加密的異地 SQLite 備份與隔離還原。 [Render 磁碟快照](https://render.com/docs/disks#disk-snapshots)
+
 ## 共同驗收用合成資料
 
 如要快速檢查顧客訂單與店主管理操作，可建立獨立測試資料庫，包含待匯款、待核對、已付款入場、人數異常、取消及逾期共六筆合成訂單。使用新檔名與另一個連接埠啟動，首次開啟管理後台時設定自己的測試管理密碼。

@@ -41,3 +41,11 @@ foreach ($publicPath in '/', '/site.css', '/lounge.png', '/robots.txt', '/sitema
 1. 在既有公開站的 Render **Deploys** 頁，找到上一個通過公開查核的部署，確認其 Git SHA。
 2. 若該部署提供 **Rollback**，選取它並確認。若舊產物已超出保留範圍，使用 **Deploy a specific commit** 重新建置同一個已驗證的 SHA。
 3. 回復後重跑五個 HTTPS 查核，並核對公告及索引設定。回復會停用自動部署，且會沿用目前的網域、靜態站回應標頭和轉址規則。若故障涉及這些設定，應分別查核。確認修正後的版本通過公開查核，再視維護需要恢復自動部署。 [Render 回復文件](https://render.com/docs/rollbacks)
+
+## Google 搜尋索引
+
+1. 在店方長期管理的 Google 帳號中開啟 Search Console，選擇既有的 `https://zhuoyou-wetk.onrender.com/` 網址前置字元資源。若尚無資源，使用這個完整 HTTPS 網址新增，選擇 HTML 標記驗證。把 Google 提供的 `google-site-verification` 標記加到 `public-site/index.html` 的 `<head>`，沿用公開首頁的 PR 審查與發布流程。先在免登入的首頁原始碼確認標記已上線，再按「驗證」。後續發布及回復也須保留現任所有者的標記，以供 Google 定期複查。 [Google 網站所有權驗證](https://support.google.com/webmasters/answer/9008080)
+2. 由已驗證的所有者在「Sitemap」提交 `https://zhuoyou-wetk.onrender.com/sitemap.xml`，並查看處理狀態。此資源及 sitemap 僅涵蓋公開首頁。 [Google Sitemap 報表](https://support.google.com/webmasters/answer/7451001)
+3. 在「網址審查」輸入首頁網址。先測試即時網址是否可供 Google 存取，通過後可要求建立索引。稍後再查看索引結果及 Google 選定的標準網址。記錄查核時間、發布的 Git SHA、sitemap 狀態、首頁索引狀態及 Google 選定的標準網址。以索引報告顯示首頁已收錄且標準網址相符作為驗收證據。即時測試通過和 sitemap 處理成功只證明抓取條件，Google 的收錄時間由 Google 決定。 [Google 網址審查工具](https://support.google.com/webmasters/answer/9012289)
+
+公開網域變更時，先依發布流程更新搜尋網址設定，再為新網址確認相應的 Search Console 資源與所有權，重新提交 sitemap 並核對索引。協作者的存取權限由店方透過 Search Console 管理。

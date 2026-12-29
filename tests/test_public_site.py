@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_ROOT = Path(os.environ.get("ZHUOYOU_PUBLIC_SITE_RELEASE_ROOT") or ROOT)
 LIVE_SITE_URL = os.environ.get("ZHUOYOU_PUBLIC_SITE_URL")
 
 
@@ -56,8 +57,8 @@ class PublicSiteTests(unittest.TestCase):
     def setUpClass(cls):
         build = cls.enterClassContext(tempfile.TemporaryDirectory())
         cls.site = Path(build) / "public-site"
-        shutil.copytree(ROOT / "public-site", cls.site, symlinks=True)
-        source_image = ROOT / "frontend" / "lounge.png"
+        shutil.copytree(RELEASE_ROOT / "public-site", cls.site, symlinks=True)
+        source_image = RELEASE_ROOT / "frontend" / "lounge.png"
         published_image = cls.site / "lounge.png"
         if source_image.is_symlink() or published_image.is_symlink():
             raise AssertionError("The public site image must not be a symbolic link")

@@ -27,7 +27,7 @@ py -m http.server 8000 --bind 127.0.0.1 --directory public-site
 
 要手動發布已審查的版本，在 Render 的 **Deploys** 頁選 **Manual Deploy → Deploy a specific commit** 並指定該 Git SHA。指定提交會停用自動部署。部署顯示 **Live** 後，使用下列其中一種方式驗收。 [Render 部署文件](https://render.com/docs/deploys#manual-deploys)
 
-- 合併 PR #32 後，有儲存庫寫入權限的維護者可在 GitHub 的 **Actions → Public site checks → Run workflow** 選擇 `main`，輸入 Render 顯示的完整發布 SHA。工作流程會以該提交的公開檔案比對線上站，並保留執行紀錄。 [GitHub 手動執行工作流程](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+- 合併 PR #32 後，有儲存庫寫入權限的維護者可在 GitHub 的 **Actions → Public site checks → Run workflow** 選擇 `main`，輸入 Render 顯示的完整發布 SHA。工作流程會使用 `main` 的驗收程式，以指定提交的公開檔案比對線上站，並保留執行紀錄。 [GitHub 手動執行工作流程](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 - 也可從免登入的網路環境，在該版本的獨立工作樹執行以下指令。
 
 ```powershell
@@ -45,7 +45,7 @@ try {
 
 1. 在既有公開站的 Render **Deploys** 頁，找到上一個通過公開查核的部署，確認其 Git SHA。
 2. 若該部署提供 **Rollback**，選取它並確認。若舊產物已超出保留範圍，使用 **Deploy a specific commit** 重新建置同一個已驗證的 SHA。
-3. 回復後，使用回復版本的公開檔案重跑部署驗收，並核對公告及索引設定。回復會停用自動部署，且會沿用目前的網域、靜態站回應標頭和轉址規則。若故障涉及這些設定，應分別查核。確認修正後的版本通過公開查核，再視維護需要恢復自動部署。 [Render 回復文件](https://render.com/docs/rollbacks)
+3. 回復後，以回復版本的 SHA 重跑部署驗收，並核對公告及索引設定。若回復版本早於驗收程式，請使用 GitHub Actions 驗收。回復會停用自動部署，且會沿用目前的網域、靜態站回應標頭和轉址規則。若故障涉及這些設定，應分別查核。確認修正後的版本通過公開查核，再視維護需要恢復自動部署。 [Render 回復文件](https://render.com/docs/rollbacks)
 
 ## Google 搜尋索引
 

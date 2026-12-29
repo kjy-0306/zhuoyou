@@ -8,3 +8,23 @@
 - 每次啟動建立獨立的暫存資料庫。測試訂單會隨休眠、重啟或重新部署清除。
 
 日後可繼續修改介面。將通過驗收的版本更新至部署分支後，在同一個 Render 服務選擇 Manual Deploy，原本的網址可繼續使用。
+
+## 核對線上驗收版本
+
+先在獨立工作樹切到待驗收的提交。用該測試服務的 HTTPS 網址執行下列命令，確認線上服務正在執行該提交，再登入並繼續預約與模擬付款。健康檢查會使用 Render 提供的公開 Git 提交編號。 [Render 內建環境變數](https://render.com/docs/environment-variables#render_git_commit)
+
+```powershell
+$expected = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw '讀取待驗收的 Git 提交失敗' }
+$previewUrl = (Read-Host '輸入 Render 配發的測試站 HTTPS 網址').Trim().TrimEnd('/')
+if ($previewUrl -notmatch '^https://[a-z0-9-]+\.onrender\.com$') {
+    throw '請輸入 Render 配發給測試站的完整 HTTPS 網址'
+}
+$health = Invoke-WebRequest -UseBasicParsing -Uri "$previewUrl/healthz" -TimeoutSec 90
+if ($health.StatusCode -ne 200 -or [string]$health.Headers['X-Zhuoyou-Revision'] -ne $expected) {
+    throw '線上版本查核失敗。請查看 Render 的 Deploys 頁並核對部署提交。'
+}
+$expected
+```
+
+驗收紀錄寫入查核時間、測試站網址、提交 SHA，以及合成預約與模擬付款結果。訂單存取連結、登入資訊和匯款憑證留在受控環境。

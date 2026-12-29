@@ -17,7 +17,11 @@ class PreviewHandler(demo.Handler):
 
     def handle_request(self, post):
         if not post and self.path == "/healthz":
-            return self.send((200, b"OK", {"Content-Type": "text/plain"}))
+            headers = {"Content-Type": "text/plain"}
+            revision = os.environ.get("RENDER_GIT_COMMIT", "")
+            if re.fullmatch(r"[0-9a-f]{40}", revision):
+                headers["X-Zhuoyou-Revision"] = revision
+            return self.send((200, b"OK", headers))
         if self.headers.get("Host", "").lower() != self.server.external_host:
             return self.send((400, b"Invalid hostname", {"Content-Type": "text/plain"}))
         credential = self.headers.get("Authorization", "").encode("utf-8")

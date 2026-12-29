@@ -2,6 +2,7 @@ import base64
 from datetime import datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -39,7 +40,12 @@ class RenderPreviewTests(unittest.TestCase):
                     host = {"Host": server.external_host}
                     guest = host | {"Authorization": server.access_header.decode("ascii")}
                     form_headers = guest | {"Origin": "https://" + server.external_host}
-                    self.assertEqual(request("GET", "/healthz")[0].status, 200)
+                    revision = "a1b2" * 10
+                    for setting, expected in (("", None), (revision, revision), ("unexpected value", None)):
+                        with self.subTest(revision=setting), patch.dict(os.environ, {"RENDER_GIT_COMMIT": setting}):
+                            health, body = request("GET", "/healthz")
+                            self.assertEqual((health.status, body), (200, "OK"))
+                            self.assertEqual(health.getheader("X-Zhuoyou-Revision"), expected)
                     for path in ("/", "/admin"):
                         self.assertEqual(request("GET", path, host)[0].status, 401)
                     self.assertEqual(request("GET", "/", guest)[0].status, 200)

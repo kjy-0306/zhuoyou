@@ -3,6 +3,7 @@ from datetime import datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -16,7 +17,7 @@ from test_demo import reservation_form
 
 
 class RenderPreviewTests(unittest.TestCase):
-    def test_hosted_preview_requires_access_and_allows_test_booking(self):
+    def test_hosted_preview_requires_access_and_allows_only_test_payment(self):
         with TemporaryDirectory() as directory, patch.object(demo, "DATABASE", Path(directory) / "test.sqlite3"):
             demo.setup()
             with store.transaction(demo.DATABASE) as db:
@@ -32,30 +33,62 @@ class RenderPreviewTests(unittest.TestCase):
                     connection.request(method, path, body=urlencode(form) if form is not None else None,
                                        headers=headers or {})
                     response = connection.getresponse()
-                    response.read()
-                    return response
+                    return response, response.read().decode("utf-8")
 
                 try:
                     host = {"Host": server.external_host}
                     guest = host | {"Authorization": server.access_header.decode("ascii")}
                     form_headers = guest | {"Origin": "https://" + server.external_host}
-                    self.assertEqual(request("GET", "/healthz").status, 200)
-                    self.assertEqual(request("GET", "/", host).status, 401)
-                    self.assertEqual(request("GET", "/", guest).status, 200)
+                    self.assertEqual(request("GET", "/healthz")[0].status, 200)
+                    for path in ("/", "/admin"):
+                        self.assertEqual(request("GET", path, host)[0].status, 401)
+                    self.assertEqual(request("GET", "/", guest)[0].status, 200)
                     form = reservation_form(int(datetime.now(store.TAIPEI).timestamp()))
-                    self.assertEqual(request("POST", "/reserve", guest, form).status, 400)
-                    booking = request("POST", "/reserve", form_headers, form)
+                    form["phone"] = "0900000000"
+                    self.assertEqual(request("POST", "/reserve", guest, form)[0].status, 400)
+                    booking, _ = request("POST", "/reserve", form_headers, form)
                     self.assertEqual(booking.status, 303)
-                    self.assertTrue(booking.getheader("Location").startswith("/booking/"))
-                    login = request("POST", "/admin/login", form_headers, {"password": "synthetic-admin-secret"})
+                    order_path = booking.getheader("Location")
+                    self.assertTrue(order_path.startswith("/booking/"))
+                    self.assertEqual(request("GET", order_path, host)[0].status, 401)
+                    _, unpaid = request("GET", order_path, guest)
+                    self.assertIn("測試虛擬帳號", unpaid)
+                    self.assertNotIn("付款已確認", unpaid)
+
+                    admin_order_path = "/admin" + order_path
+                    _, admin_login = request("GET", admin_order_path, guest)
+                    self.assertIn('action="/admin/login"', admin_login)
+                    self.assertNotIn("模擬金流成功通知", admin_login)
+                    login, _ = request("POST", "/admin/login", form_headers, {"password": "synthetic-admin-secret"})
                     self.assertEqual(login.status, 303)
                     cookie = login.getheader("Set-Cookie")
                     self.assertIn("; Secure", cookie)
-                    settings = request("POST", "/admin/settings",
-                                       form_headers | {"Cookie": cookie.split(";", 1)[0]}, {"mode": "live"})
+                    admin_headers = form_headers | {"Cookie": cookie.split(";", 1)[0]}
+                    details, admin_order = request("GET", admin_order_path, admin_headers)
+                    self.assertEqual(details.status, 200)
+                    payment_action = re.search(r'action="([^"]+/simulate-payment/[^"]+)"', admin_order)
+                    csrf_input = re.search(r'name="csrf" value="([^"]+)"', admin_order)
+                    self.assertIsNotNone(payment_action)
+                    self.assertIsNotNone(csrf_input)
+                    payment_path = payment_action[1]
+                    csrf = csrf_input[1]
+                    self.assertEqual(request("POST", payment_path, form_headers, {"csrf": csrf})[0].status, 403)
+                    self.assertEqual(request("POST", payment_path, admin_headers, {})[0].status, 400)
+                    self.assertIn("測試虛擬帳號", request("GET", order_path, guest)[1])
+                    simulated, _ = request("POST", payment_path, admin_headers, {"csrf": csrf})
+                    self.assertEqual(simulated.status, 303)
+                    self.assertEqual(simulated.getheader("Location"), admin_order_path)
+                    _, paid = request("GET", order_path, guest)
+                    self.assertIn("付款已確認", paid)
+
+                    settings, error = request("POST", "/admin/settings", admin_headers,
+                                              {"mode": "live", "csrf": csrf})
                     self.assertEqual(settings.status, 400)
+                    self.assertIn("線上驗收站僅提供測試模式", error)
                     with store.transaction(demo.DATABASE) as db:
                         self.assertEqual(store.settings(db)["mode"], "test")
+                        order = store.get_booking(db, order_path.rsplit("/", 1)[-1])
+                        self.assertEqual((order["mode"], order["state"]), ("test", "paid"))
                 finally:
                     connection.close()
                     server.shutdown()

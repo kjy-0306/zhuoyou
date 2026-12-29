@@ -1,4 +1,5 @@
 import base64
+from contextlib import closing
 from datetime import datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -14,7 +15,7 @@ from urllib.parse import urlencode
 import demo
 from render_preview import PreviewHandler
 import store
-from test_demo import reservation_form
+from test_demo import PROOF, report_form, reservation_form
 
 
 class RenderPreviewTests(unittest.TestCase):
@@ -97,5 +98,64 @@ class RenderPreviewTests(unittest.TestCase):
                         self.assertEqual((order["mode"], order["state"]), ("test", "paid"))
                 finally:
                     connection.close()
+                    server.shutdown()
+                    thread.join(timeout=5)
+
+    def test_receipt_requires_both_preview_access_and_admin_session(self):
+        with TemporaryDirectory() as directory, patch.object(demo, "DATABASE", Path(directory) / "test.sqlite3"):
+            demo.setup()
+            now = int(datetime.now(store.TAIPEI).timestamp())
+            password = "synthetic-admin-secret"
+            with store.transaction(demo.DATABASE) as db:
+                store.create_admin(db, password)
+                form = reservation_form(now) | {"phone": "0900000000"}
+                booking = store.reserve(db, form, now)
+                payment = store.payments(db, booking)[0]["id"]
+                store.report_transfer(db, booking, payment, report_form(now), PROOF, now)
+
+            order_path = f"/booking/{booking}"
+            with ThreadingHTTPServer(("127.0.0.1", 0), PreviewHandler) as server:
+                server.external_host = "zhuoyou-test.onrender.com"
+                server.access_header = b"Basic " + base64.b64encode(b"guest:synthetic-preview-secret")
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as connection:
+                        host = {"Host": server.external_host}
+                        guest = host | {"Authorization": server.access_header.decode("ascii")}
+                        login_headers = guest | {"Origin": f"https://{server.external_host}"}
+                        connection.request("POST", "/admin/login", urlencode({"password": password}), login_headers)
+                        login = connection.getresponse()
+                        login.read()
+                        self.assertEqual(login.status, 303)
+                        session = {"Cookie": login.getheader("Set-Cookie").split(";", 1)[0]}
+
+                        proof_path = f"/admin{order_path}/proof/{payment}"
+                        for label, headers, status in (
+                            ("anonymous", host, 401),
+                            ("admin session without preview access", host | session, 401),
+                            ("guest without admin session", guest, 200),
+                        ):
+                            with self.subTest(access=label):
+                                connection.request("GET", proof_path, headers=headers)
+                                response = connection.getresponse()
+                                body = response.read()
+                                self.assertEqual(response.status, status)
+                                self.assertNotIn(PROOF, body)
+                                if status == 200:
+                                    self.assertIn(b'action="/admin/login"', body)
+
+                        connection.request("GET", f"{order_path}/proof/{payment}", headers=guest)
+                        customer_response = connection.getresponse()
+                        self.assertNotIn(PROOF, customer_response.read())
+                        self.assertEqual(customer_response.status, 404)
+
+                        connection.request("GET", proof_path, headers=guest | session)
+                        admin_response = connection.getresponse()
+                        self.assertEqual(admin_response.read(), PROOF)
+                        self.assertEqual(admin_response.status, 200)
+                        self.assertEqual(admin_response.getheader("Content-Type"), "image/png")
+                        self.assertEqual(admin_response.getheader("Cache-Control"), "no-store")
+                finally:
                     server.shutdown()
                     thread.join(timeout=5)

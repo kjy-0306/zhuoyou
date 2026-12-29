@@ -44,6 +44,49 @@ py demo.py --open
 
 顧客資料、收款設定、每日密碼、匯款截圖及營運紀錄保存在本機 SQLite 資料庫 `demo.sqlite3`。Git 排除該資料庫及相關檔案。對外提供服務前須以安全的正式伺服器、HTTPS、備份、隱私及營運規則完成部署。測試伺服器限本機操作。
 
+## 資料庫備份與還原
+
+使用 SQLite 的一致性備份功能建立獨立快照，並檢查資料庫完整性及資料關聯。可在網站運行期間建立備份。請選擇有存取權限的本機資料夾，避免將含顧客資料、管理員雜湊密碼及門禁資訊的 SQLite 檔案放入公開儲存庫或共享資料夾。
+
+```cmd
+py maintenance.py backup demo.sqlite3 backups/zhuoyou-backup.sqlite3
+py maintenance.py verify backups/zhuoyou-backup.sqlite3
+py maintenance.py restore backups/zhuoyou-backup.sqlite3 backups/zhuoyou-restored.sqlite3
+py demo.py --database backups/zhuoyou-restored.sqlite3 --port 8001 --open
+```
+
+備份與還原皆須指定新檔名，已存在的資料庫會保留。還原後先從另一個本機連接埠檢查預約、付款及管理登入。確認資料完整後，再決定是否使用該檔案作為營運資料庫。備份包含敏感資料，請限制存取並依正式營運需求安排異地備份。
+
+### 正式預約啟用前的持久化演練
+
+在選定的託管環境建立隔離驗收服務，使用與預定正式部署相同的版本、持久化掛載與備份方式。以 `py maintenance.py sample <驗收掛載上的新資料庫>` 建立合成訂單。驗收服務連到此資料庫，維持測試模式，限制訪客及管理員存取。指令以 Windows 的 `py` 示範，在 Linux 使用服務環境中的 `python`。
+
+1. **重建服務**。從顧客訂單與後台記錄同一筆合成已付款訂單，以及待核對款項的狀態。透過平台重啟服務，再重建一次服務執行個體並保留相同的持久化掛載。兩次都核對應用程式實際使用的資料庫路徑、原訂單狀態與匯款截圖。
+2. **備份到另一個故障範圍**。在服務運作期間執行 `py maintenance.py backup <驗收資料庫> <新的備份檔>` 和 `py maintenance.py verify <備份檔>`。確認暫存備份的檔案系統支援硬連結。將已驗證的快照加密存入獨立於服務及資料掛載的備份儲存空間，限制備份讀取與還原權限。
+3. **從異地備份還原**。在獨立的新環境以唯讀的備份權限下載快照，並讓原服務的資料掛載維持隔離。執行 `py maintenance.py verify <下載的備份>`、`py maintenance.py restore <下載的備份> <新掛載上的新資料庫>`、`py maintenance.py verify <還原資料庫>`。在私有環境啟動相同版本，確認能登入後台、讀取同一筆合成顧客訂單、查看匯款截圖，且已付款及待核對狀態相符。另核對合成測試模式與入場紀錄。
+4. **記錄驗收結果**。留下 Git SHA、託管服務及掛載識別、最近可還原的備份時間、重建與還原耗時、存取權限、備份頻率與留存期限。由負責人確認可接受的資料損失與中斷時間。報告只記錄狀態、時間與測試結果，備份檔、登入資料和訂單連結保存在受控位置。
+
+本機演練可以重跑 SQLite 與訂單檢查。正式預約啟用以託管環境的執行個體重建和異地還原結果為準。
+
+#### 現有 Render 服務與正式託管條件
+
+`zhuoyou-test` 的 Blueprint 採 Free Web Service，啟動程式每次建立暫存資料庫。Render 的免費 Web Service 無法掛載持久磁碟，休眠、重啟或部署都可能清除本機資料。該服務用於合成訂單驗收。 [Render 免費服務限制](https://render.com/docs/free#free-web-services)
+
+若負責人核准沿用 Render 與 SQLite，請先確認工作區的正式方案、費用、服務區域，以及可接受的服務中斷時間，再用獨立的付費 Web Service 進行合成資料演練。確認正式啟動設定會將 SQLite 主檔及其日誌寫入持久掛載路徑，例如 `/var/data/zhuoyou.sqlite3`，並從執行中的服務核對實際路徑。Render 磁碟僅供原服務的一個執行個體在執行期間使用，部署會有短暫中斷。 [Render 持久磁碟與限制](https://render.com/docs/disks#disk-limitations-and-considerations) · [Render 服務區域](https://render.com/docs/regions)
+
+SQLite 一致性備份須從可讀取實際掛載的服務執行環境產生。Render 的建置、部署前指令和獨立一次性工作都無法讀取該磁碟。Render 每日快照保留七天且位於同區域，請依上方演練，另行驗證加密的異地 SQLite 備份與隔離還原。 [Render 磁碟快照](https://render.com/docs/disks#disk-snapshots)
+
+## 共同驗收用合成資料
+
+如要快速檢查顧客訂單與店主管理操作，可建立獨立測試資料庫，包含待匯款、待核對、已付款入場、人數異常、取消及逾期共六筆合成訂單。使用新檔名與另一個連接埠啟動，首次開啟管理後台時設定自己的測試管理密碼。
+
+```cmd
+py maintenance.py sample backups/acceptance-sample.sqlite3
+py demo.py --database backups/acceptance-sample.sqlite3 --port 8002 --open
+```
+
+示範時段依建立當下的台灣時間產生，較久後重新驗收可指定新的資料庫檔名。圖檔及款項均為合成測試資料。
+
 ## 開發與測試
 
 ```cmd

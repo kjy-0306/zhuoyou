@@ -1,16 +1,20 @@
 import json
+import os
 import re
 import shutil
 import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
+LIVE_SITE_URL = os.environ.get("ZHUOYOU_PUBLIC_SITE_URL")
 
 
 class Homepage(HTMLParser):
@@ -40,6 +44,11 @@ class Homepage(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "script":
             self.reading_json = False
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class PublicSiteTests(unittest.TestCase):
@@ -98,3 +107,46 @@ class PublicSiteTests(unittest.TestCase):
             if metadata.get("name", "").lower() in {"robots", "googlebot"}:
                 directives = re.split(r"[\s,]+", metadata.get("content", "").lower())
                 self.assertFalse({"noindex", "none"}.intersection(directives))
+
+    @unittest.skipUnless(LIVE_SITE_URL, "Set ZHUOYOU_PUBLIC_SITE_URL to check a deployed site")
+    def test_deployed_site_matches_public_release(self):
+        homepage = Homepage((self.site / "index.html").read_text(encoding="utf-8"))
+        canonical_links = [link.get("href") for link in homepage.links if link.get("rel") == "canonical"]
+        self.assertEqual(canonical_links, [LIVE_SITE_URL])
+        self.assertEqual(urlsplit(LIVE_SITE_URL).scheme, "https")
+        opener = build_opener(NoRedirect())
+
+        def open_response(url):
+            try:
+                return opener.open(url, timeout=15)
+            except HTTPError as response:
+                return response
+
+        with self.subTest(path="HTTP redirect"):
+            with open_response(LIVE_SITE_URL.replace("https://", "http://", 1)) as response:
+                self.assertIn(response.code, (301, 308))
+                self.assertEqual(response.headers.get("Location"), LIVE_SITE_URL)
+
+        for path, filename in (
+            ("/", "index.html"),
+            ("/site.css", "site.css"),
+            ("/robots.txt", "robots.txt"),
+            ("/sitemap.xml", "sitemap.xml"),
+        ):
+            with self.subTest(path=path), open_response(urljoin(LIVE_SITE_URL, path)) as response:
+                self.assertEqual(response.code, 200)
+                if path == "/":
+                    for header in response.headers.get_all("X-Robots-Tag", []):
+                        self.assertNotRegex(header.lower(), r"\b(noindex|none)\b")
+                actual = response.read().decode("utf-8").replace("\r\n", "\n")
+                expected = (self.site / filename).read_text(encoding="utf-8")
+                self.assertTrue(actual == expected, f"Deployed content differs from {filename}")
+
+        with self.subTest(path="/lounge.png"), open_response(urljoin(LIVE_SITE_URL, "/lounge.png")) as response:
+            self.assertEqual(response.code, 200)
+            self.assertEqual(response.headers.get_content_type(), "image/png")
+            self.assertEqual(response.read(8), b"\x89PNG\r\n\x1a\n")
+
+        for path in ("/admin", "/.env"):
+            with self.subTest(path=path), open_response(urljoin(LIVE_SITE_URL, path)) as response:
+                self.assertEqual(response.code, 404)

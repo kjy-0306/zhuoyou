@@ -4,7 +4,7 @@
 
 ## 重建與發布
 
-在 Render 開啟網址為 `zhuoyou-wetk.onrender.com` 的 **Static Site**。如需重新建立服務，使用下列設定。若取得新網址，先更新首頁的 canonical、`og:url` 和結構化資料，以及 `robots.txt` 的 Sitemap 和 `sitemap.xml` 的首頁網址。保留原服務直到新站驗證完成。
+在 Render 開啟網址為 `zhuoyou-wetk.onrender.com` 的 **Static Site**。如需重新建立服務，使用下列設定。若取得新網址，先更新首頁的 canonical、`og:url` 和結構化資料，以及 `robots.txt` 的 Sitemap、`sitemap.xml` 和 `.github/workflows/public-site.yml` 的公開首頁網址。保留原服務直到新站驗證完成。
 
 | 設定 | 值 |
 | --- | --- |
@@ -25,7 +25,10 @@ py -m http.server 8000 --bind 127.0.0.1 --directory public-site
 
 開啟 `http://127.0.0.1:8000/`，確認首頁、圖片、樣式、`/robots.txt` 和 `/sitemap.xml` 可讀取。測完按 Ctrl+C 停止伺服器。示意圖的原檔在 `frontend/lounge.png`，發布資料夾中的複本由建置產生。
 
-要手動發布已審查的版本，在 Render 的 **Deploys** 頁選 **Manual Deploy → Deploy a specific commit** 並指定該 Git SHA。指定提交會停用自動部署。部署顯示 **Live** 後，從免登入的網路環境，在該版本的獨立工作樹執行：
+要手動發布已審查的版本，在 Render 的 **Deploys** 頁選 **Manual Deploy → Deploy a specific commit** 並指定該 Git SHA。指定提交會停用自動部署。部署顯示 **Live** 後，使用下列其中一種方式驗收。 [Render 部署文件](https://render.com/docs/deploys#manual-deploys)
+
+- 合併 PR #32 後，有儲存庫寫入權限的維護者可在 GitHub 的 **Actions → Public site checks → Run workflow** 選擇 `main`，輸入 Render 顯示的完整發布 SHA。工作流程會以該提交的公開檔案比對線上站，並保留執行紀錄。 [GitHub 手動執行工作流程](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+- 也可從免登入的網路環境，在該版本的獨立工作樹執行以下指令。
 
 ```powershell
 $env:ZHUOYOU_PUBLIC_SITE_URL = 'https://zhuoyou-wetk.onrender.com/'
@@ -36,7 +39,7 @@ try {
 }
 ```
 
-驗收會核對 HTTP 轉址、HTTPS 公開檔案、上線文字檔是否符合該提交、圖片格式、首頁索引標頭，以及 `/admin` 和 `/.env` 是否回傳 404。在瀏覽器核對首頁公告與圖片顯示，記錄 Git SHA、Render 部署結果及查核時間。 [Render 部署文件](https://render.com/docs/deploys#manual-deploys)
+驗收會核對 HTTP 轉址、HTTPS 公開檔案、上線文字檔是否符合該提交、圖片格式、首頁索引標頭，以及 `/admin` 和 `/.env` 是否回傳 404。在瀏覽器核對首頁公告與圖片顯示，記錄 Git SHA、Render 部署結果及查核時間。有使用 GitHub Actions 時一併記錄執行連結。
 
 ## 回復發布
 

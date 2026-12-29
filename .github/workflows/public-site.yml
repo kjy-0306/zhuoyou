@@ -15,6 +15,12 @@ on:
       - 'frontend/lounge.png'
       - 'tests/test_public_site.py'
       - '.github/workflows/public-site.yml'
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full Git commit SHA deployed to the public Render site
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,11 +30,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Validate the deployed commit SHA
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Enter the full 40-character Git commit SHA from Render.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_sha || github.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Check public files and search metadata
+        env:
+          ZHUOYOU_PUBLIC_SITE_URL: ${{ github.event_name == 'workflow_dispatch' && 'https://zhuoyou-wetk.onrender.com/' || '' }}
         run: python -m unittest discover -s tests -p test_public_site.py -v

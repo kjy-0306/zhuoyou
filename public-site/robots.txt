@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://zhuoyou-wetk.onrender.com/sitemap.xml

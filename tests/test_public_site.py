@@ -143,14 +143,16 @@ class PublicSiteTests(unittest.TestCase):
                 self.assertIn(response.code, (301, 308))
                 self.assertEqual(response.headers.get("Location"), LIVE_SITE_URL)
 
-        for path, filename in (
-            ("/", "index.html"),
-            ("/site.css", "site.css"),
-            ("/robots.txt", "robots.txt"),
-            ("/sitemap.xml", "sitemap.xml"),
+        for path, filename, content_types in (
+            ("/", "index.html", ("text/html",)),
+            ("/site.css", "site.css", ("text/css",)),
+            ("/robots.txt", "robots.txt", ("text/plain",)),
+            ("/sitemap.xml", "sitemap.xml", ("application/xml", "text/xml")),
         ):
             with self.subTest(path=path), open_response(urljoin(LIVE_SITE_URL, path)) as response:
                 self.assertEqual(response.code, 200)
+                self.assertIn("Content-Type", response.headers)
+                self.assertIn(response.headers.get_content_type(), content_types)
                 if path == "/":
                     for header in response.headers.get_all("X-Robots-Tag", []):
                         self.assertNotRegex(header.lower(), r"\b(noindex|none)\b")

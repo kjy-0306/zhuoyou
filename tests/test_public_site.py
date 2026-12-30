@@ -151,8 +151,8 @@ class PublicSiteTests(unittest.TestCase):
         ):
             with self.subTest(path=path), open_response(urljoin(LIVE_SITE_URL, path)) as response:
                 self.assertEqual(response.code, 200)
-                self.assertIn("Content-Type", response.headers)
-                self.assertIn(response.headers.get_content_type(), content_types)
+                content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                self.assertIn(content_type, content_types)
                 if path == "/":
                     for header in response.headers.get_all("X-Robots-Tag", []):
                         self.assertNotRegex(header.lower(), r"\b(noindex|none)\b")

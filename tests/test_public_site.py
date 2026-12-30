@@ -23,6 +23,7 @@ class Homepage(HTMLParser):
         super().__init__()
         self.links = []
         self.images = []
+        self.image_sources = []
         self.metadata = []
         self.structured_data = []
         self.reading_json = False
@@ -33,6 +34,8 @@ class Homepage(HTMLParser):
             self.links.append(dict(attrs))
         elif tag == "img":
             self.images.append(dict(attrs))
+        elif tag == "source":
+            self.image_sources.append(dict(attrs))
         elif tag == "meta":
             self.metadata.append(dict(attrs))
         elif tag == "script":
@@ -65,9 +68,14 @@ class PublicSiteTests(unittest.TestCase):
         shutil.copyfile(source_image, published_image)
 
     def test_publish_directory_contains_only_public_assets(self):
+        expected_assets = ["index.html", "site.css", "lounge.png", "robots.txt", "sitemap.xml"]
+        webp = self.site / "lounge.webp"
+        has_webp = RELEASE_ROOT == ROOT or webp.is_file()
+        if has_webp:
+            expected_assets.append(webp.name)
         self.assertCountEqual(
             [path.name for path in self.site.iterdir()],
-            ["index.html", "site.css", "lounge.png", "robots.txt", "sitemap.xml"],
+            expected_assets,
         )
         for asset in self.site.iterdir():
             with self.subTest(asset=asset.name):
@@ -79,6 +87,13 @@ class PublicSiteTests(unittest.TestCase):
         stylesheets = [link.get("href") for link in homepage.links if link.get("rel") == "stylesheet"]
         self.assertIn("site.css", stylesheets)
         self.assertIn("lounge.png", [image.get("src") for image in homepage.images])
+        webp_sources = [source.get("srcset") for source in homepage.image_sources if source.get("type") == "image/webp"]
+        self.assertEqual(webp_sources, [webp.name] if has_webp else [])
+        if has_webp:
+            with webp.open("rb") as image:
+                header = image.read(12)
+            self.assertEqual((header[:4], header[8:]), (b"RIFF", b"WEBP"))
+            self.assertLess(webp.stat().st_size, (self.site / "lounge.png").stat().st_size)
 
     def test_homepage_search_metadata_agrees_on_the_https_url(self):
         homepage = Homepage((self.site / "index.html").read_text(encoding="utf-8"))
@@ -147,6 +162,13 @@ class PublicSiteTests(unittest.TestCase):
             self.assertEqual(response.code, 200)
             self.assertEqual(response.headers.get_content_type(), "image/png")
             self.assertEqual(response.read(8), b"\x89PNG\r\n\x1a\n")
+
+        webp = self.site / "lounge.webp"
+        if webp.is_file():
+            with self.subTest(path="/lounge.webp"), open_response(urljoin(LIVE_SITE_URL, "/lounge.webp")) as response:
+                self.assertEqual(response.code, 200)
+                self.assertEqual(response.headers.get_content_type(), "image/webp")
+                self.assertTrue(response.read() == webp.read_bytes(), "Deployed content differs from lounge.webp")
 
         for path in ("/admin", "/.env"):
             with self.subTest(path=path), open_response(urljoin(LIVE_SITE_URL, path)) as response:

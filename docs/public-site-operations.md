@@ -23,7 +23,7 @@ Copy-Item -LiteralPath frontend/lounge.png -Destination public-site/lounge.png
 py -m http.server 8000 --bind 127.0.0.1 --directory public-site
 ```
 
-開啟 `http://127.0.0.1:8000/`，確認首頁、圖片、樣式、`/robots.txt` 和 `/sitemap.xml` 可讀取。測完按 Ctrl+C 停止伺服器。示意圖的原檔在 `frontend/lounge.png`，發布資料夾中的複本由建置產生。
+開啟 `http://127.0.0.1:8000/`，確認首頁、圖片、樣式、`/robots.txt` 和 `/sitemap.xml` 可讀取。測完按 Ctrl+C 停止伺服器。首頁優先載入 `public-site/lounge.webp`。建置時會複製 `frontend/lounge.png` 供舊版瀏覽器使用。更換示意圖時，請在同一支 PR 更新兩種格式，並在瀏覽器確認圖片尺寸和裁切。
 
 要手動發布已審查的版本，在 Render 的 **Deploys** 頁選 **Manual Deploy → Deploy a specific commit** 並指定該 Git SHA。指定提交會停用自動部署。部署顯示 **Live** 後，使用下列其中一種方式驗收。 [Render 部署文件](https://render.com/docs/deploys#manual-deploys)
 

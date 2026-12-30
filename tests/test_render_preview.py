@@ -13,6 +13,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import demo
+import maintenance
 from render_preview import PreviewHandler
 import store
 from test_demo import PROOF, report_form, reservation_form
@@ -106,20 +107,27 @@ class RenderPreviewTests(unittest.TestCase):
                     server.shutdown()
                     thread.join(timeout=5)
 
-    def test_receipt_requires_both_preview_access_and_admin_session(self):
-        with TemporaryDirectory() as directory, patch.object(demo, "DATABASE", Path(directory) / "test.sqlite3"):
-            demo.setup()
+    def test_restored_receipt_requires_both_preview_access_and_admin_session(self):
+        with TemporaryDirectory() as directory:
+            original = Path(directory) / "test.sqlite3"
+            store.setup(original)
             now = int(datetime.now(store.TAIPEI).timestamp())
             password = "synthetic-admin-secret"
-            with store.transaction(demo.DATABASE) as db:
+            with store.transaction(original) as db:
                 store.create_admin(db, password)
                 form = reservation_form(now) | {"phone": "0900000000"}
                 booking = store.reserve(db, form, now)
                 payment = store.payments(db, booking)[0]["id"]
                 store.report_transfer(db, booking, payment, report_form(now), PROOF, now)
 
+            snapshot = maintenance.copy_database(original, Path(directory) / "backup.sqlite3")
+            restored = maintenance.copy_database(snapshot, Path(directory) / "restored.sqlite3")
+
             order_path = f"/booking/{booking}"
-            with ThreadingHTTPServer(("127.0.0.1", 0), PreviewHandler) as server:
+            with (
+                patch.object(demo, "DATABASE", restored),
+                ThreadingHTTPServer(("127.0.0.1", 0), PreviewHandler) as server,
+            ):
                 server.external_host = "zhuoyou-test.onrender.com"
                 server.access_header = b"Basic " + base64.b64encode(b"guest:synthetic-preview-secret")
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -128,6 +136,12 @@ class RenderPreviewTests(unittest.TestCase):
                     with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as connection:
                         host = {"Host": server.external_host}
                         guest = host | {"Authorization": server.access_header.decode("ascii")}
+                        connection.request("GET", order_path, headers=guest)
+                        order_response = connection.getresponse()
+                        order_body = order_response.read().decode("utf-8")
+                        self.assertEqual(order_response.status, 200)
+                        self.assertIn("店方核對中", order_body)
+
                         login_headers = guest | {"Origin": f"https://{server.external_host}"}
                         connection.request("POST", "/admin/login", urlencode({"password": password}), login_headers)
                         login = connection.getresponse()

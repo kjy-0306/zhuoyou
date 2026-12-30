@@ -47,6 +47,10 @@ class PreviewHandler(demo.Handler):
             value += "; Secure"
         super().send_header(keyword, value)
 
+    def end_headers(self):
+        self.send_header("X-Robots-Tag", "noindex")
+        super().end_headers()
+
 
 def main():
     external_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").lower()

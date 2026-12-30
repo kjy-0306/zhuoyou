@@ -47,9 +47,14 @@ class RenderPreviewTests(unittest.TestCase):
                             health, body = request("GET", "/healthz")
                             self.assertEqual((health.status, body), (200, "OK"))
                             self.assertEqual(health.getheader("X-Zhuoyou-Revision"), expected)
+                            self.assertEqual(health.getheader("X-Robots-Tag"), "noindex")
                     for path in ("/", "/admin"):
-                        self.assertEqual(request("GET", path, host)[0].status, 401)
-                    self.assertEqual(request("GET", "/", guest)[0].status, 200)
+                        protected, _ = request("GET", path, host)
+                        self.assertEqual(protected.status, 401)
+                        self.assertEqual(protected.getheader("X-Robots-Tag"), "noindex")
+                    homepage, _ = request("GET", "/", guest)
+                    self.assertEqual(homepage.status, 200)
+                    self.assertEqual(homepage.getheader("X-Robots-Tag"), "noindex")
                     form = reservation_form(int(datetime.now(store.TAIPEI).timestamp()))
                     form["phone"] = "0900000000"
                     self.assertEqual(request("POST", "/reserve", guest, form)[0].status, 400)
@@ -156,6 +161,7 @@ class RenderPreviewTests(unittest.TestCase):
                         self.assertEqual(admin_response.status, 200)
                         self.assertEqual(admin_response.getheader("Content-Type"), "image/png")
                         self.assertEqual(admin_response.getheader("Cache-Control"), "no-store")
+                        self.assertEqual(admin_response.getheader("X-Robots-Tag"), "noindex")
                 finally:
                     server.shutdown()
                     thread.join(timeout=5)

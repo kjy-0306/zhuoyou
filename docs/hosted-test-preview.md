@@ -24,10 +24,13 @@ $health = Invoke-WebRequest -UseBasicParsing -Uri "$previewUrl/healthz" -Timeout
 if ($health.StatusCode -ne 200 -or [string]$health.Headers['X-Zhuoyou-Revision'] -ne $expected) {
     throw '線上版本查核失敗。請查看 Render 的 Deploys 頁並核對部署提交。'
 }
+if ([string]$health.Headers['X-Robots-Tag'] -ne 'noindex') {
+    throw '驗收站健康檢查缺少禁止索引標頭。'
+}
 $expected
 ```
 
-驗收紀錄寫入查核時間、測試站網址、提交 SHA，以及合成預約與模擬付款結果。訂單存取連結、登入資訊和匯款憑證留在受控環境。
+驗收站的應用程式回應均帶有 `X-Robots-Tag: noindex`，包含可公開讀取的健康檢查。首頁仍應在未登入時回傳 401。驗收紀錄寫入查核時間、測試站網址、提交 SHA，以及合成預約與模擬付款結果。訂單存取連結、登入資訊和匯款憑證留在受控環境。 [Google 索引標頭說明](https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag)
 
 ## 查核匯款憑證的存取權限
 
